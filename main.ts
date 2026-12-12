@@ -11,6 +11,7 @@ import {
 	TFile,
 } from "obsidian";
 import {
+	CENTS_PER_SEMITONE,
 	CENTS_PER_TONE,
 	formatPitch,
 	MAX_PITCH_CENTS,
@@ -549,14 +550,14 @@ class AudioControls {
 			text: `${SPEED_STEPS[startIndex]}×`,
 		});
 
-		// --- Pitch row: shift by a tone, or by cents for fine tuning to a recording ---
+		// --- Pitch row: shift by a semitone, or by cents for fine tuning to a recording ---
 		const pitchRow = root.createDiv({ cls: "alp-row alp-pitch-row" });
 		pitchRow.createSpan({ cls: "alp-speed-icon", text: "Pitch" });
 		const pitchButton = (text: string, title: string, delta: number) => {
 			const btn = pitchRow.createEl("button", { cls: "alp-btn alp-pitch-btn", text, attr: { title } });
 			btn.addEventListener("click", () => this.shiftPitch(delta));
 		};
-		pitchButton("\u22121 tone", "Lower the pitch by a tone", -CENTS_PER_TONE);
+		pitchButton("\u22121 semitone", "Lower the pitch by a semitone", -CENTS_PER_SEMITONE);
 		pitchButton(`\u2212${PITCH_FINE_STEP}¢`, `Lower the pitch by ${PITCH_FINE_STEP} cents`, -PITCH_FINE_STEP);
 		this.pitchInput = pitchRow.createEl("input", {
 			cls: "alp-number-input alp-pitch-input",
@@ -570,7 +571,7 @@ class AudioControls {
 		}) as HTMLInputElement;
 		pitchRow.createSpan({ cls: "alp-unit", text: "¢" });
 		pitchButton(`+${PITCH_FINE_STEP}¢`, `Raise the pitch by ${PITCH_FINE_STEP} cents`, PITCH_FINE_STEP);
-		pitchButton("+1 tone", "Raise the pitch by a tone", CENTS_PER_TONE);
+		pitchButton("+1 semitone", "Raise the pitch by a semitone", CENTS_PER_SEMITONE);
 		const pitchStatus = pitchRow.createSpan({ cls: "alp-pitch-status" });
 		this.pitchLabel = pitchStatus.createSpan({ cls: "alp-pitch-label" });
 		this.pitchResetBtn = this.iconButton(pitchStatus, "rotate-ccw", "Reset pitch");
@@ -1403,6 +1404,9 @@ export default class AudioLoopPlayerPlugin extends Plugin {
 		withActivePlayer("sort-sections", "Sort loop sections by time", (p) => p.sortSectionsByTime());
 		withActivePlayer("next-section", "Select next section", (p) => p.selectRelative(1));
 		withActivePlayer("previous-section", "Select previous section", (p) => p.selectRelative(-1));
+		withActivePlayer("pitch-up-semitone", "Raise pitch by a semitone", (p) => p.shiftPitch(CENTS_PER_SEMITONE));
+		withActivePlayer("pitch-down-semitone", "Lower pitch by a semitone", (p) => p.shiftPitch(-CENTS_PER_SEMITONE));
+		// Kept so existing hotkeys on these commands still work.
 		withActivePlayer("pitch-up-tone", "Raise pitch by a tone", (p) => p.shiftPitch(CENTS_PER_TONE));
 		withActivePlayer("pitch-down-tone", "Lower pitch by a tone", (p) => p.shiftPitch(-CENTS_PER_TONE));
 		withActivePlayer("pitch-up-fine", `Raise pitch by ${PITCH_FINE_STEP} cents`, (p) => p.shiftPitch(PITCH_FINE_STEP));
