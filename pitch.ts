@@ -8,6 +8,7 @@
  * routed back out.
  */
 
+export const CENTS_PER_SEMITONE = 100;
 export const CENTS_PER_TONE = 200;
 /** The small step of the − and + buttons. */
 export const PITCH_FINE_STEP = 5;
@@ -246,15 +247,15 @@ class PitchShifter extends AudioWorkletProcessor {
 registerProcessor("${PROCESSOR_NAME}", PitchShifter);
 `;
 
-/** Converts cents to a label such as "+1 tone", "−35¢" or "+1 tone 20¢". */
+/** Converts cents to a label such as "+1 semitone", "−35¢" or "+3 semitones 20¢". */
 export function formatPitch(cents: number): string {
 	if (cents === 0) return "0¢";
 	const sign = cents > 0 ? "+" : "−";
 	const abs = Math.abs(cents);
-	const tones = Math.floor(abs / CENTS_PER_TONE);
-	const rest = abs % CENTS_PER_TONE;
+	const semitones = Math.floor(abs / CENTS_PER_SEMITONE);
+	const rest = abs % CENTS_PER_SEMITONE;
 	const parts: string[] = [];
-	if (tones > 0) parts.push(`${tones} tone${tones === 1 ? "" : "s"}`);
+	if (semitones > 0) parts.push(`${semitones} semitone${semitones === 1 ? "" : "s"}`);
 	if (rest > 0) parts.push(`${rest}¢`);
 	return sign + parts.join(" ");
 }
