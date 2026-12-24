@@ -1,7 +1,7 @@
 {
 	"id": "audio-loop-player",
 	"name": "Music Practice Player",
-	"version": "0.4.2",
+	"version": "0.4.3",
 	"minAppVersion": "1.2.3",
 	"description": "Audio player for practising music: loop sections, slow down without changing pitch, and shift pitch.",
 	"author": "Damian Evans",

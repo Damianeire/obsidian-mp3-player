@@ -11,7 +11,7 @@ import {
 	TFile,
 } from "obsidian";
 import {
-	CENTS_PER_TONE,
+	CENTS_PER_HALF_TONE,
 	formatPitch,
 	MAX_PITCH_CENTS,
 	MIN_PITCH_CENTS,
@@ -457,7 +457,7 @@ class AudioControls {
 		setIcon(this.playBtn, "play");
 		const seekWrap = transport.createDiv({ cls: "alp-slider-wrap alp-seek-wrap" });
 		this.seekMarks = seekWrap.createDiv({ cls: "alp-seek-marks" });
-		this.seek = seekWrap.createEl("input", { cls: "alp-seek" }) as HTMLInputElement;
+		this.seek = seekWrap.createEl("input", { cls: "alp-seek" });
 		this.seek.type = "range";
 		this.seek.min = "0";
 		this.seek.max = "0";
@@ -489,7 +489,7 @@ class AudioControls {
 		// --- Pause row: optional silent gap between repeats ---
 		const pauseRow = root.createDiv({ cls: "alp-row alp-pause-row" });
 		const pauseLabel = pauseRow.createEl("label", { cls: "alp-pause-label" });
-		const pauseToggle = pauseLabel.createEl("input", { attr: { type: "checkbox" } }) as HTMLInputElement;
+		const pauseToggle = pauseLabel.createEl("input", { attr: { type: "checkbox" } });
 		pauseToggle.checked = settings.pauseBetweenLoops;
 		pauseLabel.createSpan({ text: "Pause between loops" });
 		const pauseInput = pauseRow.createEl("input", {
@@ -501,7 +501,7 @@ class AudioControls {
 				step: "0.1",
 				title: `${MIN_PAUSE_SECONDS}–${MAX_PAUSE_SECONDS} seconds`,
 			},
-		}) as HTMLInputElement;
+		});
 		pauseInput.value = String(settings.pauseSeconds);
 		pauseInput.disabled = !settings.pauseBetweenLoops;
 		pauseRow.createSpan({ cls: "alp-unit", text: "s" });
@@ -519,7 +519,7 @@ class AudioControls {
 		const speedRow = root.createDiv({ cls: "alp-row alp-speed-row" });
 		speedRow.createSpan({ cls: "alp-speed-icon", text: "Speed" });
 		const speedWrap = speedRow.createDiv({ cls: "alp-slider-wrap alp-speed-wrap" });
-		const speedSlider = speedWrap.createEl("input", { cls: "alp-speed-slider" }) as HTMLInputElement;
+		const speedSlider = speedWrap.createEl("input", { cls: "alp-speed-slider" });
 		speedSlider.type = "range";
 		speedSlider.min = "0";
 		speedSlider.max = String(SPEED_STEPS.length - 1);
@@ -549,14 +549,14 @@ class AudioControls {
 			text: `${SPEED_STEPS[startIndex]}×`,
 		});
 
-		// --- Pitch row: shift by a tone, or by cents for fine tuning to a recording ---
+		// --- Pitch row: shift by a half tone, or by cents for fine tuning to a recording ---
 		const pitchRow = root.createDiv({ cls: "alp-row alp-pitch-row" });
 		pitchRow.createSpan({ cls: "alp-speed-icon", text: "Pitch" });
 		const pitchButton = (text: string, title: string, delta: number) => {
 			const btn = pitchRow.createEl("button", { cls: "alp-btn alp-pitch-btn", text, attr: { title } });
 			btn.addEventListener("click", () => this.shiftPitch(delta));
 		};
-		pitchButton("\u22121 tone", "Lower the pitch by a tone", -CENTS_PER_TONE);
+		pitchButton("\u2212½ tone", "Lower the pitch by a half tone", -CENTS_PER_HALF_TONE);
 		pitchButton(`\u2212${PITCH_FINE_STEP}¢`, `Lower the pitch by ${PITCH_FINE_STEP} cents`, -PITCH_FINE_STEP);
 		this.pitchInput = pitchRow.createEl("input", {
 			cls: "alp-number-input alp-pitch-input",
@@ -567,10 +567,10 @@ class AudioControls {
 				step: "1",
 				title: "Pitch shift in cents (100 = a semitone, 200 = a tone)",
 			},
-		}) as HTMLInputElement;
+		});
 		pitchRow.createSpan({ cls: "alp-unit", text: "¢" });
 		pitchButton(`+${PITCH_FINE_STEP}¢`, `Raise the pitch by ${PITCH_FINE_STEP} cents`, PITCH_FINE_STEP);
-		pitchButton("+1 tone", "Raise the pitch by a tone", CENTS_PER_TONE);
+		pitchButton("+½ tone", "Raise the pitch by a half tone", CENTS_PER_HALF_TONE);
 		const pitchStatus = pitchRow.createSpan({ cls: "alp-pitch-status" });
 		this.pitchLabel = pitchStatus.createSpan({ cls: "alp-pitch-label" });
 		this.pitchResetBtn = this.iconButton(pitchStatus, "rotate-ccw", "Reset pitch");
@@ -679,7 +679,7 @@ class AudioControls {
 		const input = parent.createEl("input", {
 			cls: "alp-time-input",
 			attr: { type: "text", spellcheck: "false", placeholder: "0:00.0" },
-		}) as HTMLInputElement;
+		});
 		input.value = value !== null ? formatTimeInput(value) : "";
 		input.addEventListener("keydown", (e) => {
 			if (e.key === "Enter") input.blur();
@@ -716,7 +716,7 @@ class AudioControls {
 			const nameInput = row.createEl("input", {
 				cls: "alp-section-name",
 				attr: { type: "text", spellcheck: "false", placeholder: `Section ${i + 1}` },
-			}) as HTMLInputElement;
+			});
 			nameInput.value = section.name;
 			const upBtn = this.iconButton(row, "chevron-up", "Move up (plays earlier in the loop)");
 			const downBtn = this.iconButton(row, "chevron-down", "Move down (plays later in the loop)");
@@ -728,7 +728,7 @@ class AudioControls {
 			// re-rendering (which would steal focus) and without moving the playhead.
 			row.addEventListener("focusin", (e) => {
 				// Only typing into a row's fields selects it; the buttons handle themselves.
-				if (!(e.target instanceof HTMLInputElement)) return;
+				if (!(e.target as Node | null)?.instanceOf(HTMLInputElement)) return;
 				if (this.state.primary === i) return;
 				if (!this.state.selected.includes(i)) this.state.selected = [i];
 				this.state.primary = i;
@@ -1164,8 +1164,7 @@ class AudioControls {
 	}
 
 	private safePlay() {
-		const result = this.audio.play();
-		if (result) result.catch(() => {});
+		this.audio.play().catch(() => {});
 	}
 
 	private setPlayUi(playing: boolean) {
@@ -1199,14 +1198,14 @@ class AudioControls {
 			}
 			this.syncPlayhead();
 			this.checkLoop();
-			this.rafId = requestAnimationFrame(tick);
+			this.rafId = window.requestAnimationFrame(tick);
 		};
-		this.rafId = requestAnimationFrame(tick);
+		this.rafId = window.requestAnimationFrame(tick);
 	}
 
 	private stopTicking() {
 		if (this.rafId !== null) {
-			cancelAnimationFrame(this.rafId);
+			window.cancelAnimationFrame(this.rafId);
 			this.rafId = null;
 		}
 	}
@@ -1306,7 +1305,7 @@ class AudioControls {
 
 	private clearGapState() {
 		if (this.gapTimer !== null) {
-			clearTimeout(this.gapTimer);
+			window.clearTimeout(this.gapTimer);
 			this.gapTimer = null;
 		}
 		this.inGap = false;
@@ -1362,18 +1361,18 @@ export default class AudioLoopPlayerPlugin extends Plugin {
 		// mp3/m4a/wav are already claimed by Obsidian's built-in audio view, and
 		// re-registering them throws and prevents the plugin from loading at all.
 		this.app.workspace.onLayoutReady(() => {
-			this.enhanceAudioIn(document.body);
+			this.enhanceAudioIn(activeDocument.body);
 
 			const observer = new MutationObserver((mutations) => {
 				if (!this.settings.enhanceEmbeds) return;
 				for (const mutation of mutations) {
 					mutation.addedNodes.forEach((node) => {
-						if (!(node instanceof HTMLElement)) return;
+						if (!node.instanceOf(HTMLElement)) return;
 						this.enhanceAudioIn(node);
 					});
 				}
 			});
-			observer.observe(document.body, { childList: true, subtree: true });
+			observer.observe(activeDocument.body, { childList: true, subtree: true });
 			this.register(() => observer.disconnect());
 		});
 		this.register(() => this.pitch.close());
@@ -1403,8 +1402,9 @@ export default class AudioLoopPlayerPlugin extends Plugin {
 		withActivePlayer("sort-sections", "Sort loop sections by time", (p) => p.sortSectionsByTime());
 		withActivePlayer("next-section", "Select next section", (p) => p.selectRelative(1));
 		withActivePlayer("previous-section", "Select previous section", (p) => p.selectRelative(-1));
-		withActivePlayer("pitch-up-tone", "Raise pitch by a tone", (p) => p.shiftPitch(CENTS_PER_TONE));
-		withActivePlayer("pitch-down-tone", "Lower pitch by a tone", (p) => p.shiftPitch(-CENTS_PER_TONE));
+		// The ids still say "tone" so that hotkeys people have already assigned keep working.
+		withActivePlayer("pitch-up-tone", "Raise pitch by a half tone", (p) => p.shiftPitch(CENTS_PER_HALF_TONE));
+		withActivePlayer("pitch-down-tone", "Lower pitch by a half tone", (p) => p.shiftPitch(-CENTS_PER_HALF_TONE));
 		withActivePlayer("pitch-up-fine", `Raise pitch by ${PITCH_FINE_STEP} cents`, (p) => p.shiftPitch(PITCH_FINE_STEP));
 		withActivePlayer("pitch-down-fine", `Lower pitch by ${PITCH_FINE_STEP} cents`, (p) =>
 			p.shiftPitch(-PITCH_FINE_STEP)
@@ -1415,9 +1415,8 @@ export default class AudioLoopPlayerPlugin extends Plugin {
 	private enhanceAudioIn(root: HTMLElement) {
 		if (!this.settings.enhanceEmbeds) return;
 
-		const audios = root instanceof HTMLAudioElement ? [root] : Array.from(root.querySelectorAll("audio"));
-		audios.forEach((node) => {
-			const audio = node as HTMLAudioElement;
+		const audios = root.instanceOf(HTMLAudioElement) ? [root] : Array.from(root.querySelectorAll("audio"));
+		audios.forEach((audio) => {
 			if (audio.dataset.alpEnhanced) return;
 
 			const src = audio.currentSrc || audio.getAttribute("src") || "";
@@ -1644,7 +1643,7 @@ export default class AudioLoopPlayerPlugin extends Plugin {
 			return target?.path === audioPath;
 		});
 		if (mine.length === 0) return null;
-		const container = embed.closest(".workspace-leaf-content") ?? document.body;
+		const container = embed.closest(".workspace-leaf-content") ?? embed.ownerDocument.body;
 		const sameSrc = Array.from(container.querySelectorAll(".internal-embed")).filter(
 			(el) => el.getAttribute("src") === src
 		);
@@ -1676,7 +1675,7 @@ export default class AudioLoopPlayerPlugin extends Plugin {
 	}
 
 	async loadSettings() {
-		this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+		this.settings = Object.assign({}, DEFAULT_SETTINGS, (await this.loadData()) as Partial<AudioLoopPlayerSettings> | null);
 		if (!this.settings.fileLoops) this.settings.fileLoops = {};
 		if (!this.settings.filePitch) this.settings.filePitch = {};
 		if (!this.settings.fileCollapsed) this.settings.fileCollapsed = {};
@@ -1703,11 +1702,11 @@ class AudioLoopPlayerSettingTab extends PluginSettingTab {
 			.setName("Default playback speed")
 			.setDesc("Applied to newly opened audio files and embeds.")
 			.addDropdown((drop) => {
-				SPEED_STEPS.forEach((speed) => drop.addOption(String(speed), `${speed}×`));
+				for (const speed of SPEED_STEPS) drop.addOption(String(speed), `${speed}×`);
 				drop.setValue(String(this.plugin.settings.defaultSpeed));
-				drop.onChange(async (value) => {
+				drop.onChange((value) => {
 					this.plugin.settings.defaultSpeed = parseFloat(value);
-					await this.plugin.saveSettings();
+					void this.plugin.saveSettings();
 				});
 			});
 
@@ -1718,9 +1717,9 @@ class AudioLoopPlayerSettingTab extends PluginSettingTab {
 			)
 			.addToggle((toggle) => {
 				toggle.setValue(this.plugin.settings.enhanceEmbeds);
-				toggle.onChange(async (value) => {
+				toggle.onChange((value) => {
 					this.plugin.settings.enhanceEmbeds = value;
-					await this.plugin.saveSettings();
+					void this.plugin.saveSettings();
 				});
 			});
 
@@ -1731,9 +1730,9 @@ class AudioLoopPlayerSettingTab extends PluginSettingTab {
 			)
 			.addToggle((toggle) => {
 				toggle.setValue(this.plugin.settings.collapseByDefault);
-				toggle.onChange(async (value) => {
+				toggle.onChange((value) => {
 					this.plugin.settings.collapseByDefault = value;
-					await this.plugin.saveSettings();
+					void this.plugin.saveSettings();
 				});
 			});
 
@@ -1742,9 +1741,9 @@ class AudioLoopPlayerSettingTab extends PluginSettingTab {
 			.setDesc("Insert a short silence each time a loop restarts. Can also be toggled in the player.")
 			.addToggle((toggle) => {
 				toggle.setValue(this.plugin.settings.pauseBetweenLoops);
-				toggle.onChange(async (value) => {
+				toggle.onChange((value) => {
 					this.plugin.settings.pauseBetweenLoops = value;
-					await this.plugin.saveSettings();
+					void this.plugin.saveSettings();
 				});
 			});
 
@@ -1755,10 +1754,9 @@ class AudioLoopPlayerSettingTab extends PluginSettingTab {
 				slider
 					.setLimits(MIN_PAUSE_SECONDS, MAX_PAUSE_SECONDS, 0.1)
 					.setValue(this.plugin.settings.pauseSeconds)
-					.setDynamicTooltip()
-					.onChange(async (value) => {
+					.onChange((value) => {
 						this.plugin.settings.pauseSeconds = Math.round(value * 10) / 10;
-						await this.plugin.saveSettings();
+						void this.plugin.saveSettings();
 					});
 			});
 
@@ -1773,10 +1771,9 @@ class AudioLoopPlayerSettingTab extends PluginSettingTab {
 					.setButtonText("Forget all")
 					.setWarning()
 					.setDisabled(savedCount === 0)
-					.onClick(async () => {
+					.onClick(() => {
 						this.plugin.settings.fileLoops = {};
-						await this.plugin.saveSettings();
-						this.display();
+						void this.plugin.saveSettings().then(() => this.display());
 					});
 			});
 	}

@@ -8,7 +8,8 @@
  * routed back out.
  */
 
-export const CENTS_PER_TONE = 200;
+/** The large step of the − and + buttons. */
+export const CENTS_PER_HALF_TONE = 100;
 /** The small step of the − and + buttons. */
 export const PITCH_FINE_STEP = 5;
 export const MIN_PITCH_CENTS = -1200;
@@ -246,15 +247,19 @@ class PitchShifter extends AudioWorkletProcessor {
 registerProcessor("${PROCESSOR_NAME}", PitchShifter);
 `;
 
-/** Converts cents to a label such as "+1 tone", "−35¢" or "+1 tone 20¢". */
+/** Converts cents to a label such as "+½ tone", "−35¢" or "+1½ tones 20¢". */
 export function formatPitch(cents: number): string {
 	if (cents === 0) return "0¢";
 	const sign = cents > 0 ? "+" : "−";
 	const abs = Math.abs(cents);
-	const tones = Math.floor(abs / CENTS_PER_TONE);
-	const rest = abs % CENTS_PER_TONE;
+	const halfTones = Math.floor(abs / CENTS_PER_HALF_TONE);
+	const rest = abs % CENTS_PER_HALF_TONE;
 	const parts: string[] = [];
-	if (tones > 0) parts.push(`${tones} tone${tones === 1 ? "" : "s"}`);
+	if (halfTones > 0) {
+		const whole = Math.floor(halfTones / 2);
+		const amount = `${whole || ""}${halfTones % 2 ? "½" : ""}`;
+		parts.push(`${amount} tone${halfTones > 2 ? "s" : ""}`);
+	}
 	if (rest > 0) parts.push(`${rest}¢`);
 	return sign + parts.join(" ");
 }

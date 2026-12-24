@@ -36,7 +36,7 @@ own tab. Supports mp3, m4a and wav.
   list by start time, handy when sections were marked out of order.
 - **Speed** — drag to change playback rate from 0.5× to 1.5× (pitch preserved).
   Tick marks show every step; click a label (0.5×, 0.75×, 1×, 1.5×) to jump to it.
-- **Pitch** — shift the pitch without changing speed: ±1 tone buttons for a
+- **Pitch** — shift the pitch without changing speed: ±½ tone buttons for a
   key change, ±5¢ buttons for fine tuning to a recording that is slightly off
   concert pitch, or type any number of cents (100¢ = a semitone, up to ±1200¢).
   The pitch is remembered per audio file; the ↺ button resets it to 0. On
@@ -129,7 +129,7 @@ not both.
 All commands act on the player you most recently used:
 Play / pause · Set loop start (A) · Set loop end (B) · Toggle loop ·
 Jump to loop start · Jump to loop end · Add loop section · Sort loop sections by time ·
-Select next / previous section · Raise / lower pitch by a tone ·
+Select next / previous section · Raise / lower pitch by a half tone ·
 Raise / lower pitch by 5 cents · Reset pitch.
 
 ## Settings
