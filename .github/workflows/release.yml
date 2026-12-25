@@ -1,9 +1,11 @@
 name: Release
 
-# Runs when a version tag is pushed, or from the Actions tab with "Run workflow",
-# which releases the version in main's manifest.json and creates the tag itself.
+# Merging a new version number into main releases it and creates its tag; other merges
+# release nothing. A pushed version tag, or "Run workflow" on the Actions tab, also works.
 on:
   push:
+    branches:
+      - main
     tags:
       - "*"
   workflow_dispatch:
@@ -11,39 +13,52 @@ on:
 permissions:
   contents: write
 
+# One at a time, so two quick merges can't both release the same version.
+concurrency:
+  group: release
+
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Check version
+        id: check
         env:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
           REF_NAME: ${{ github.ref_name }}
         run: |
           version=$(jq -r .version manifest.json)
-          if [ "$EVENT" = "workflow_dispatch" ]; then
-            if [ "$REF" != "refs/heads/main" ]; then
-              echo "::error::Releases are made from main, not $REF_NAME."
-              exit 1
-            fi
+          if [ "$REF" = "refs/heads/main" ]; then
             tags=$(git ls-remote --tags origin "refs/tags/$version")
             if [ -n "$tags" ]; then
-              echo "::error::Tag $version already exists. Raise the version in manifest.json first."
-              exit 1
+              if [ "$EVENT" = "workflow_dispatch" ]; then
+                echo "::error::Tag $version already exists. Raise the version in manifest.json first."
+                exit 1
+              fi
+              echo "::notice::Version $version is already released, so there is nothing to do."
+              exit 0
             fi
+          elif [ "$EVENT" = "workflow_dispatch" ]; then
+            echo "::error::Releases are made from main, not $REF_NAME."
+            exit 1
           elif [ "$REF_NAME" != "$version" ]; then
             echo "::error::Tag $REF_NAME does not match version $version in manifest.json."
             exit 1
           fi
+          echo "release=true" >> "$GITHUB_OUTPUT"
           echo "VERSION=$version" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
+        if: steps.check.outputs.release == 'true'
         with:
           node-version: 20
       - run: npm ci
+        if: steps.check.outputs.release == 'true'
       - run: npm run build
+        if: steps.check.outputs.release == 'true'
       - name: Create release
+        if: steps.check.outputs.release == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

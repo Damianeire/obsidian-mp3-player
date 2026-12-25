@@ -174,9 +174,10 @@ Copy `main.js`, `manifest.json` and `styles.css` into
 
 ### Releasing
 
-1. Run `npm version <new version> --no-git-tag-version`, which also updates
-   `manifest.json` and `versions.json`, and merge the change into `main`.
-2. On GitHub, open **Actions → Release → Run workflow** with `main` selected. It
-   builds the plugin, creates the tag and publishes the release.
+Run `npm version <new version> --no-git-tag-version`, which also updates
+`manifest.json` and `versions.json`, and merge the change into `main`. GitHub then
+builds the plugin, creates the tag and publishes the release. Merging anything
+without a new version number releases nothing.
 
-Pushing a tag that matches the version in `manifest.json` does the same.
+If that ever fails, **Actions → Release → Run workflow** on `main`, or pushing a tag
+that matches the version in `manifest.json`, does the same.
