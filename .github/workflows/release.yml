@@ -1,9 +1,12 @@
 name: Release
 
+# Runs when a version tag is pushed, or from the Actions tab with "Run workflow",
+# which releases the version in main's manifest.json and creates the tag itself.
 on:
   push:
     tags:
       - "*"
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -13,6 +16,28 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check version
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          version=$(jq -r .version manifest.json)
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            if [ "$REF" != "refs/heads/main" ]; then
+              echo "::error::Releases are made from main, not $REF_NAME."
+              exit 1
+            fi
+            tags=$(git ls-remote --tags origin "refs/tags/$version")
+            if [ -n "$tags" ]; then
+              echo "::error::Tag $version already exists. Raise the version in manifest.json first."
+              exit 1
+            fi
+          elif [ "$REF_NAME" != "$version" ]; then
+            echo "::error::Tag $REF_NAME does not match version $version in manifest.json."
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -22,7 +47,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${{ github.ref_name }}" \
-            --title "${{ github.ref_name }}" \
+          gh release create "$VERSION" \
+            --target "$GITHUB_SHA" \
+            --title "$VERSION" \
             --generate-notes \
             main.js manifest.json styles.css
