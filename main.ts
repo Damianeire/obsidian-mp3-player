@@ -38,6 +38,11 @@ const SKIP_SECONDS = 5;
 /** How often to look for players that have left the page; one missing twice running is released. */
 const SWEEP_MS = 30_000;
 
+/** Breaks in playback up to this long (such as the gap between loops) still count as practice. */
+const PRACTICE_BREAK_MS = 6_000;
+/** How long a note's audio must have been quiet before its practice is written to the note. */
+const PRACTICE_IDLE_MS = 60_000;
+
 /** One A–B range. Either end may be unset while the user is still marking it. */
 interface LoopSection {
 	name: string;
@@ -74,6 +79,19 @@ interface AudioLoopPlayerSettings {
 	collapseByDefault: boolean;
 	/** Collapsed/expanded choice keyed by vault path, for files the user has toggled. */
 	fileCollapsed: Record<string, boolean>;
+	/** Record practice in the properties of the note the audio is embedded in. */
+	logPractice: boolean;
+	/** Property names to write; an empty one is not written. */
+	practiceDateProperty: string;
+	practiceMinutesProperty: string;
+	/** Practice not yet written to its note, keyed by note path; saved so quitting doesn't lose it. */
+	pendingPractice: Record<string, PendingPractice>;
+}
+
+interface PendingPractice {
+	seconds: number;
+	/** The day of the latest playing, as YYYY-MM-DD in local time. */
+	date: string;
 }
 
 const DEFAULT_SETTINGS: AudioLoopPlayerSettings = {
@@ -86,6 +104,10 @@ const DEFAULT_SETTINGS: AudioLoopPlayerSettings = {
 	fileSpeed: {},
 	collapseByDefault: false,
 	fileCollapsed: {},
+	logPractice: false,
+	practiceDateProperty: "last-practised",
+	practiceMinutesProperty: "practice-minutes",
+	pendingPractice: {},
 };
 
 type CompleteSection = LoopSection & { start: number; end: number };
@@ -101,6 +123,12 @@ function formatTime(seconds: number): string {
 		.toString()
 		.padStart(2, "0");
 	return `${m}:${s}`;
+}
+
+function localDate(): string {
+	const now = new Date();
+	const pad = (n: number) => String(n).padStart(2, "0");
+	return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -655,6 +683,7 @@ class AudioControls {
 		});
 		this.audio.addEventListener("pause", () => {
 			this.stopTicking();
+			this.plugin.savePractice();
 			// A gap pause is part of looping; keep showing the "playing" state during it.
 			if (!this.inGap) this.setPlayUi(false);
 		});
@@ -672,6 +701,7 @@ class AudioControls {
 		this.audio.addEventListener("timeupdate", () => {
 			this.syncPlayhead();
 			this.checkLoop();
+			if (!this.audio.paused) this.plugin.recordPractice(this.root);
 		});
 
 		this.seek.addEventListener("input", () => {
@@ -1464,6 +1494,8 @@ export default class AudioLoopPlayerPlugin extends Plugin {
 	/** State of released players, keyed by the plain element left in their embed. */
 	private resumeStates = new WeakMap<HTMLAudioElement, ResumeState>();
 	private observers = new Map<Document, MutationObserver>();
+	/** When each note's audio was last heard playing. */
+	private practiceHeard = new Map<string, number>();
 
 	async onload() {
 		await this.loadSettings();
@@ -1509,6 +1541,7 @@ export default class AudioLoopPlayerPlugin extends Plugin {
 					const { audio, resume } = player.release();
 					this.resumeStates.set(audio, resume);
 				}
+				void this.writePractice();
 			}, SWEEP_MS)
 		);
 
@@ -1545,8 +1578,8 @@ export default class AudioLoopPlayerPlugin extends Plugin {
 			return path.startsWith(`${oldPath}/`) ? newPath + path.slice(oldPath.length) : null;
 		};
 		let changed = false;
-		const { fileLoops, filePitch, fileSpeed, fileCollapsed } = this.settings;
-		for (const store of [fileLoops, filePitch, fileSpeed, fileCollapsed] as Record<string, unknown>[]) {
+		const { fileLoops, filePitch, fileSpeed, fileCollapsed, pendingPractice } = this.settings;
+		for (const store of [fileLoops, filePitch, fileSpeed, fileCollapsed, pendingPractice] as Record<string, unknown>[]) {
 			for (const path of Object.keys(store)) {
 				const target = moved(path);
 				if (target === null) continue;
@@ -1557,6 +1590,73 @@ export default class AudioLoopPlayerPlugin extends Plugin {
 		}
 		for (const player of AudioControls.instances) player.storageKey = moved(player.storageKey) ?? player.storageKey;
 		if (changed) void this.saveSettings();
+	}
+
+	// ---------------------------------------------------------------- practice log
+
+	/**
+	 * Called several times a second while a player plays; adds the time since the last
+	 * call to the note the player is in. Audio opened in its own tab has no note to log to.
+	 */
+	recordPractice(el: HTMLElement) {
+		if (!this.settings.logPractice) return;
+		const path = this.openNoteContaining(el)?.path;
+		if (!path) return;
+		const now = Date.now();
+		const sinceHeard = now - (this.practiceHeard.get(path) ?? now);
+		this.practiceHeard.set(path, now);
+
+		const store = this.settings.pendingPractice;
+		const today = localDate();
+		const pending = store[path];
+		// Less than a minute left over from another day is not worth a later day's credit.
+		const carried = pending && (pending.date === today || pending.seconds >= 60) ? pending.seconds : 0;
+		const added = sinceHeard > 0 && sinceHeard <= PRACTICE_BREAK_MS ? sinceHeard / 1000 : 0;
+		store[path] = { seconds: carried + added, date: today };
+	}
+
+	/** Keeps practice not yet written to a note across a restart. */
+	savePractice() {
+		if (this.settings.logPractice && this.practiceHeard.size > 0) void this.saveSettings();
+	}
+
+	/**
+	 * Writes whole minutes of practice to their notes, once the audio there has been quiet
+	 * for a while: changing a note can redraw its embeds, which would interrupt playing.
+	 */
+	private async writePractice() {
+		const { logPractice, practiceDateProperty, practiceMinutesProperty, pendingPractice } = this.settings;
+		if (!logPractice || Object.keys(pendingPractice).length === 0) return;
+		const due: { file: TFile; minutes: number; date: string }[] = [];
+		for (const [path, pending] of Object.entries(pendingPractice)) {
+			if (Date.now() - (this.practiceHeard.get(path) ?? 0) < PRACTICE_IDLE_MS) continue;
+			const file = this.app.vault.getAbstractFileByPath(path);
+			const minutes = Math.floor(pending.seconds / 60);
+			if (!(file instanceof TFile)) {
+				delete pendingPractice[path];
+			} else if (minutes > 0) {
+				pending.seconds -= minutes * 60;
+				due.push({ file, minutes, date: pending.date });
+			} else if (pending.date !== localDate()) {
+				delete pendingPractice[path];
+			}
+		}
+		// Saved before writing, so an interruption can't count the same minutes twice.
+		await this.saveSettings();
+		for (const { file, minutes, date } of due) {
+			try {
+				await this.app.fileManager.processFrontMatter(file, (properties: Record<string, unknown>) => {
+					if (practiceDateProperty) properties[practiceDateProperty] = date;
+					if (!practiceMinutesProperty) return;
+					const total = properties[practiceMinutesProperty] ?? 0;
+					// Anything but a number was put there for some other purpose; leave it be.
+					if (typeof total === "number") properties[practiceMinutesProperty] = total + minutes;
+				});
+			} catch (e) {
+				console.error("Music Practice Player: could not log practice", e);
+				new Notice(`Couldn't log ${minutes} min of practice in "${file.basename}". Check the note's properties.`);
+			}
+		}
 	}
 
 	/** Commands act on the most recently used player, so they can be bound to hotkeys. */
@@ -1841,11 +1941,15 @@ export default class AudioLoopPlayerPlugin extends Plugin {
 
 	/** The note whose view contains this element, falling back to the active note. */
 	private noteContaining(el: Element): TFile | null {
+		return this.openNoteContaining(el) ?? this.app.workspace.getActiveFile();
+	}
+
+	private openNoteContaining(el: Element): TFile | null {
 		for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
 			const view = leaf.view;
 			if (view instanceof MarkdownView && view.containerEl.contains(el) && view.file) return view.file;
 		}
-		return this.app.workspace.getActiveFile();
+		return null;
 	}
 
 	/**
@@ -1871,6 +1975,7 @@ export default class AudioLoopPlayerPlugin extends Plugin {
 		if (!this.settings.filePitch) this.settings.filePitch = {};
 		if (!this.settings.fileSpeed) this.settings.fileSpeed = {};
 		if (!this.settings.fileCollapsed) this.settings.fileCollapsed = {};
+		this.settings.pendingPractice = { ...this.settings.pendingPractice };
 	}
 
 	async saveSettings() {
@@ -1951,6 +2056,41 @@ class AudioLoopPlayerSettingTab extends PluginSettingTab {
 						void this.plugin.saveSettings();
 					});
 			});
+
+		new Setting(containerEl)
+			.setName("Log practice in notes")
+			.setDesc(
+				"Record when and for how long you play audio embedded in a note, in that note's properties. Written about a minute after you stop, in whole minutes."
+			)
+			.addToggle((toggle) => {
+				toggle.setValue(this.plugin.settings.logPractice);
+				toggle.onChange((value) => {
+					this.plugin.settings.logPractice = value;
+					void this.plugin.saveSettings();
+					this.display();
+				});
+			});
+
+		if (this.plugin.settings.logPractice) {
+			const propertySetting = (
+				name: string,
+				desc: string,
+				key: "practiceDateProperty" | "practiceMinutesProperty"
+			) => {
+				new Setting(containerEl)
+					.setName(name)
+					.setDesc(`${desc} Leave empty to not record it.`)
+					.addText((text) => {
+						text.setPlaceholder(DEFAULT_SETTINGS[key]).setValue(this.plugin.settings[key]);
+						text.onChange((value) => {
+							this.plugin.settings[key] = value.trim();
+							void this.plugin.saveSettings();
+						});
+					});
+			};
+			propertySetting("Date property", "Holds the day you last practised.", "practiceDateProperty");
+			propertySetting("Minutes property", "Holds the running total of minutes.", "practiceMinutesProperty");
+		}
 
 		const savedCount = Object.keys(this.plugin.settings.fileLoops).length;
 		new Setting(containerEl)

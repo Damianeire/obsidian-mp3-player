@@ -74,7 +74,7 @@ The note's sections are loaded when the file has no saved sections, and are
 reloaded whenever the note changes as long as the player's sections haven't
 been edited since the last load. Once you edit sections in the player, the
 note never overwrites them silently: the block says they differ and offers a
-**Use the note's sections** button. The plugin never writes to the note.
+**Use the note's sections** button. The plugin never writes sections to the note.
 
 ### Starting on one section (`select:`)
 
@@ -125,6 +125,23 @@ add another. Any alias that isn't a time, such as a name, is ignored, so existin
 embeds are unaffected. Use either this or a `loops` block's `select:` for one embed,
 not both.
 
+## Practice log
+
+Turn on **Log practice in notes** in the settings and the plugin records your
+practice in the properties of the note the audio is embedded in:
+
+```yaml
+last-practised: 2026-12-25
+practice-minutes: 134
+```
+
+- `practice-minutes` is a running total of time spent playing the audio, including
+  the pauses between loops. Both property names can be changed in the settings,
+  and leaving one empty stops it being recorded.
+- It is written about a minute after you stop playing, never during playback, and
+  in whole minutes. Odd seconds count towards the next minute that day.
+- Audio opened in its own tab isn't logged, as there is no note to log it in.
+
 ## Commands (bind to hotkeys in Settings → Hotkeys)
 
 All commands act on the player you most recently used:
@@ -137,7 +154,7 @@ Raise / lower pitch by 5 cents · Reset pitch.
 ## Settings
 
 Default playback speed (for files whose speed you haven't changed), whether to enhance audio at all, whether players
-start collapsed as mini-players, the default pause between loops, and a button to forget all saved sections.
+start collapsed as mini-players, the default pause between loops, practice logging, and a button to forget all saved sections.
 
 Sections, speed, pitch and the collapsed state stay with an audio file when you
 rename or move it, or its folder, inside Obsidian.
