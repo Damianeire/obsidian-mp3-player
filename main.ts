@@ -1032,12 +1032,21 @@ class AudioControls {
 		const data = await this.plugin.app.vault.readBinary(file);
 		if (this.destroyed) throw new Error("Player closed while loading");
 		this.originalSrc = this.audio.getAttribute("src");
-		this.blobUrl = URL.createObjectURL(new Blob([data], { type: AUDIO_MIME[file.extension.toLowerCase()] ?? "" }));
+		const blobUrl = URL.createObjectURL(new Blob([data], { type: AUDIO_MIME[file.extension.toLowerCase()] ?? "" }));
+		this.blobUrl = blobUrl;
 
 		const { currentTime, paused, playbackRate } = this.audio;
-		const loaded = new Promise((resolve) => this.audio.addEventListener("loadedmetadata", resolve, { once: true }));
-		this.audio.src = this.blobUrl;
-		await loaded;
+		try {
+			await this.loadSource(blobUrl);
+		} catch (e) {
+			// Put the original source back so normal playback still works, then let
+			// applyPitch() show its notice and reset the pitch.
+			URL.revokeObjectURL(blobUrl);
+			this.blobUrl = null;
+			this.audio.src = src;
+			this.audio.currentTime = currentTime;
+			throw e;
+		}
 		// Loading a new source resets the rate.
 		this.audio.defaultPlaybackRate = playbackRate;
 		this.audio.playbackRate = playbackRate;
@@ -1047,6 +1056,33 @@ class AudioControls {
 			this.lastTime = currentTime;
 		}
 		if (!paused) await this.audio.play();
+	}
+
+	/** Points the player at `url`; settles on loadedmetadata, a load error, or after 10 seconds. */
+	private loadSource(url: string): Promise<void> {
+		const audio = this.audio;
+		return new Promise<void>((resolve, reject) => {
+			const done = () => {
+				window.clearTimeout(timer);
+				audio.removeEventListener("loadedmetadata", onLoaded);
+				audio.removeEventListener("error", onError);
+			};
+			const onLoaded = () => {
+				done();
+				resolve();
+			};
+			const onError = () => {
+				done();
+				reject(new Error(`Could not load the in-memory copy (media error ${audio.error?.code ?? "unknown"})`));
+			};
+			const timer = window.setTimeout(() => {
+				done();
+				reject(new Error("Timed out loading the in-memory copy"));
+			}, 10_000);
+			audio.addEventListener("loadedmetadata", onLoaded, { once: true });
+			audio.addEventListener("error", onError, { once: true });
+			audio.src = url;
+		});
 	}
 
 	private persist() {
