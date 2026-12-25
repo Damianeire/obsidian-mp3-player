@@ -169,3 +169,12 @@ npm run build    # type-check and produce main.js
 
 Copy `main.js`, `manifest.json` and `styles.css` into
 `<vault>/.obsidian/plugins/audio-loop-player/` and reload Obsidian.
+
+### Releasing
+
+1. Run `npm version <new version> --no-git-tag-version`, which also updates
+   `manifest.json` and `versions.json`, and merge the change into `main`.
+2. On GitHub, open **Actions → Release → Run workflow** with `main` selected. It
+   builds the plugin, creates the tag and publishes the release.
+
+Pushing a tag that matches the version in `manifest.json` does the same.
