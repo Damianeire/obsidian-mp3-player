@@ -8,7 +8,8 @@
  * routed back out.
  */
 
-export const CENTS_PER_TONE = 200;
+/** The large step of the − and + buttons. */
+export const CENTS_PER_HALF_TONE = 100;
 /** The small step of the − and + buttons. */
 export const PITCH_FINE_STEP = 5;
 export const MIN_PITCH_CENTS = -1200;
@@ -202,12 +203,16 @@ class PitchShifter extends AudioWorkletProcessor {
 		this.silent = 0;
 		/** 0 = passing the input straight through, 1 = fully shifted. */
 		this.mix = 0;
+		this.stopped = false;
 		this.port.onmessage = (e) => {
+			if (e.data.stop) { this.stopped = true; return; }
 			this.ratio = Math.pow(2, e.data.cents / 1200);
 		};
 	}
 
 	process(inputs, outputs) {
+		// Returning true keeps a processor running for good, even with nothing connected.
+		if (this.stopped) return false;
 		const input = inputs[0];
 		const output = outputs[0];
 		if (!input || input.length === 0) {
@@ -246,15 +251,19 @@ class PitchShifter extends AudioWorkletProcessor {
 registerProcessor("${PROCESSOR_NAME}", PitchShifter);
 `;
 
-/** Converts cents to a label such as "+1 tone", "−35¢" or "+1 tone 20¢". */
+/** Converts cents to a label such as "+½ tone", "−35¢" or "+1½ tones 20¢". */
 export function formatPitch(cents: number): string {
 	if (cents === 0) return "0¢";
 	const sign = cents > 0 ? "+" : "−";
 	const abs = Math.abs(cents);
-	const tones = Math.floor(abs / CENTS_PER_TONE);
-	const rest = abs % CENTS_PER_TONE;
+	const halfTones = Math.floor(abs / CENTS_PER_HALF_TONE);
+	const rest = abs % CENTS_PER_HALF_TONE;
 	const parts: string[] = [];
-	if (tones > 0) parts.push(`${tones} tone${tones === 1 ? "" : "s"}`);
+	if (halfTones > 0) {
+		const whole = Math.floor(halfTones / 2);
+		const amount = `${whole || ""}${halfTones % 2 ? "½" : ""}`;
+		parts.push(`${amount} tone${halfTones > 2 ? "s" : ""}`);
+	}
 	if (rest > 0) parts.push(`${rest}¢`);
 	return sign + parts.join(" ");
 }
@@ -282,6 +291,20 @@ export class PitchEngine {
 			node.catch(() => this.nodes.delete(audio));
 		}
 		return node;
+	}
+
+	/** Stops and lets go of the shifter for an element that is being discarded. */
+	detach(audio: HTMLMediaElement) {
+		const pending = this.nodes.get(audio);
+		if (!pending) return;
+		this.nodes.delete(audio);
+		pending.then(
+			(node) => {
+				node.port.postMessage({ stop: true });
+				node.disconnect();
+			},
+			() => {}
+		);
 	}
 
 	/** Audio contexts start suspended until a user gesture; call this from one (e.g. play). */
