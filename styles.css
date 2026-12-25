@@ -107,16 +107,6 @@
 	}
 }
 
-.alp-loop-toggle.is-active {
-	background: var(--interactive-accent);
-	color: var(--text-on-accent);
-	border-color: var(--interactive-accent);
-}
-
-.alp-loop-toggle.is-active:hover {
-	background: var(--interactive-accent-hover);
-}
-
 .alp-time-input,
 .alp-number-input,
 .alp-section-name {
@@ -524,41 +514,231 @@
 	margin: 0.25em 0 0;
 }
 
-/* Pitch row */
-.alp-pitch-row {
-	flex-wrap: wrap;
-	gap: 6px;
-	font-size: 0.9em;
+/* The rules below are written with .alp-controls in front so that they outrank
+   Obsidian's own styles for buttons and text fields. */
+
+/* Play and Loop: the two controls used most */
+.alp-controls .alp-transport .alp-play-btn {
+	flex-shrink: 0;
+	width: 36px;
+	height: 36px;
+	min-width: 0;
+	padding: 0;
+	border: none;
+	border-radius: 50%;
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
 }
 
-.alp-pitch-row .alp-speed-icon {
-	margin-right: 4px;
+.alp-controls .alp-transport .alp-play-btn:hover {
+	background: var(--interactive-accent-hover);
 }
 
-.alp-pitch-btn {
+.alp-controls .alp-play-btn svg {
+	width: 18px;
+	height: 18px;
+	fill: currentColor;
+}
+
+.alp-controls .alp-loop-toggle {
+	flex-shrink: 0;
+	gap: 5px;
 	font-variant-numeric: tabular-nums;
 }
 
-.alp-pitch-input {
-	width: 4.2em;
+.alp-loop-icon {
+	display: inline-flex;
 }
 
-.alp-pitch-status {
+.alp-controls .alp-loop-toggle .alp-loop-icon svg {
+	width: 16px;
+	height: 16px;
+}
+
+.alp-controls .alp-transport .alp-loop-toggle.is-active {
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
+	border-color: var(--interactive-accent);
+}
+
+.alp-controls .alp-transport .alp-loop-toggle.is-active:hover {
+	background: var(--interactive-accent-hover);
+}
+
+/* Section rows read as plain text; a field looks like one when pointed at or edited */
+.alp-section-times,
+.alp-section-btns {
 	display: flex;
 	align-items: center;
+	flex-shrink: 0;
+}
+
+.alp-section-times {
+	gap: 2px;
+}
+
+.alp-controls .alp-section .alp-time-input,
+.alp-controls .alp-section .alp-section-name,
+.alp-controls .alp-pitch-row .alp-pitch-input {
+	background: transparent;
+	border-color: transparent;
+	box-shadow: none;
+	text-overflow: ellipsis;
+}
+
+.alp-controls .alp-section .alp-time-input {
+	width: 5em;
+	padding: 3px 2px;
+	font-size: 0.8em;
+	color: var(--text-muted);
+}
+
+.alp-controls .alp-section .alp-section-name {
+	padding: 3px 5px;
+	font-size: 0.85em;
+}
+
+.alp-controls .alp-section .alp-section-btns .alp-icon-btn,
+.alp-controls .alp-transport .alp-collapse-btn {
+	background: transparent;
+	border-color: transparent;
+	box-shadow: none;
+}
+
+.alp-controls .alp-section .alp-section-btns .alp-icon-btn:not(:disabled):hover,
+.alp-controls .alp-transport .alp-collapse-btn:hover {
+	background: var(--interactive-hover);
+}
+
+.alp-controls .alp-section .alp-time-input:hover,
+.alp-controls .alp-section .alp-section-name:hover,
+.alp-controls .alp-pitch-row .alp-pitch-input:hover {
+	border-color: var(--background-modifier-border);
+}
+
+.alp-controls .alp-section .alp-time-input:focus,
+.alp-controls .alp-section .alp-section-name:focus,
+.alp-controls .alp-pitch-row .alp-pitch-input:focus {
+	background: var(--background-primary);
+	border-color: var(--interactive-accent);
+	color: var(--text-normal);
+}
+
+/* Move and delete show on the selected row and the one pointed at. While unseen they
+   ignore presses, so a tap on a touch screen can't delete a section by surprise. */
+.alp-section-btns {
+	opacity: 0;
+	pointer-events: none;
+}
+
+.alp-section.is-primary .alp-section-btns,
+.alp-section:focus-within .alp-section-btns {
+	opacity: 1;
+	pointer-events: auto;
+}
+
+@media (hover: hover) {
+	/* Compact rows for a mouse; touch screens keep Obsidian's taller fields. */
+	.alp-controls .alp-section .alp-time-input,
+	.alp-controls .alp-section .alp-section-name,
+	.alp-controls .alp-section .alp-icon-btn {
+		height: 26px;
+	}
+
+	.alp-section:hover .alp-section-btns {
+		opacity: 1;
+		pointer-events: auto;
+	}
+}
+
+/* Pitch row: one line, with the readout doubling as the field for typing cents */
+.alp-pitch-row {
 	gap: 6px;
+	margin-top: 4px;
+}
+
+.alp-controls .alp-pitch-row .alp-btn {
+	flex-shrink: 0;
+	font-variant-numeric: tabular-nums;
+}
+
+.alp-controls .alp-pitch-row .alp-pitch-btn.is-fine {
+	padding: 4px 6px;
+	font-size: 0.75em;
+	color: var(--text-muted);
+}
+
+.alp-controls .alp-pitch-row .alp-pitch-input {
+	flex: 0 1 8.5em;
+	min-width: 0;
+	padding: 3px 2px;
+	border-width: 1px;
+	border-style: solid;
+	border-radius: var(--radius-s);
+	font-size: 0.85em;
+	text-align: center;
+	color: var(--text-muted);
+	cursor: text;
+}
+
+.alp-controls .alp-pitch-row .alp-pitch-input.is-shifted:not(:focus) {
+	color: var(--text-accent);
+	font-weight: 600;
+}
+
+.alp-pitch-row .alp-icon-btn {
 	margin-left: auto;
 }
 
-.alp-pitch-label {
-	font-size: 0.85em;
-	color: var(--text-muted);
-	white-space: nowrap;
+/* Narrow panes and phones: the seek bar and each section's times get their own line */
+.alp-controls.is-narrow .alp-transport {
+	flex-wrap: wrap;
 }
 
-.alp-pitch-label.is-shifted {
-	color: var(--text-accent);
-	font-weight: 600;
+.alp-controls.is-narrow .alp-seek-wrap {
+	order: 1;
+	flex: 1 0 100%;
+	min-height: 18px;
+}
+
+.alp-controls.is-narrow .alp-time {
+	flex: 1;
+}
+
+.alp-controls.is-narrow .alp-section {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) auto;
+	gap: 0 6px;
+}
+
+.alp-controls.is-narrow .alp-section-badge {
+	grid-area: 1 / 1;
+}
+
+.alp-controls.is-narrow .alp-section-name {
+	grid-area: 1 / 2;
+	min-width: 0;
+	width: 100%;
+}
+
+.alp-controls.is-narrow .alp-section-btns {
+	grid-area: 1 / 3;
+}
+
+.alp-controls.is-narrow .alp-section-times {
+	grid-area: 2 / 2 / 3 / 4;
+}
+
+.alp-controls.is-narrow .alp-pitch-row {
+	gap: 4px;
+}
+
+.alp-controls.is-narrow .alp-pitch-row .alp-pitch-input {
+	flex: 1;
+}
+
+.alp-controls.is-narrow .alp-pitch-row .alp-btn {
+	padding: 4px 6px;
 }
 
 .alp-hidden {
