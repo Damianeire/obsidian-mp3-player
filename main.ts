@@ -19,7 +19,7 @@ import {
 	PitchEngine,
 } from "./pitch";
 
-const AUDIO_EXTENSIONS = ["mp3", "m4a", "wav"];
+const AUDIO_EXTENSIONS = ["mp3", "m4a", "wav", "flac", "ogg"];
 
 // Non-linear speed scale: fine-grained steps around normal speed, coarser further out.
 const SPEED_STEPS = [0.5, 0.6, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 1, 1.1, 1.2, 1.3, 1.4, 1.5];
@@ -31,6 +31,12 @@ const SELECT_RETRY_MS = 200;
 
 const MIN_PAUSE_SECONDS = 0.1;
 const MAX_PAUSE_SECONDS = 5;
+
+/** How far the skip back / forward commands move the playhead. */
+const SKIP_SECONDS = 5;
+
+/** How often to look for players that have left the page; one missing twice running is released. */
+const SWEEP_MS = 30_000;
 
 /** One A–B range. Either end may be unset while the user is still marking it. */
 interface LoopSection {
@@ -62,6 +68,8 @@ interface AudioLoopPlayerSettings {
 	fileLoops: Record<string, FileLoopState>;
 	/** Pitch shift in cents keyed by vault path, for files not left at 0. */
 	filePitch: Record<string, number>;
+	/** Playback speed keyed by vault path, for files not at the default speed. */
+	fileSpeed: Record<string, number>;
 	/** Players start as a compact mini-player (play, seek bar, time) unless expanded. */
 	collapseByDefault: boolean;
 	/** Collapsed/expanded choice keyed by vault path, for files the user has toggled. */
@@ -75,6 +83,7 @@ const DEFAULT_SETTINGS: AudioLoopPlayerSettings = {
 	pauseSeconds: 1,
 	fileLoops: {},
 	filePitch: {},
+	fileSpeed: {},
 	collapseByDefault: false,
 	fileCollapsed: {},
 };
@@ -103,7 +112,7 @@ function speedIndexFor(speed: number): number {
 	return idx === -1 ? DEFAULT_SPEED_INDEX : idx;
 }
 
-const AUDIO_MIME: Record<string, string> = { mp3: "audio/mpeg", m4a: "audio/mp4", wav: "audio/wav" };
+const AUDIO_MIME: Record<string, string> = { mp3: "audio/mpeg", m4a: "audio/mp4", wav: "audio/wav", flac: "audio/flac", ogg: "audio/ogg" };
 
 /** True when Web Audio may read this source as is (e.g. mobile, where vault files share the page's origin). */
 function isSameOriginSource(src: string): boolean {
@@ -125,8 +134,10 @@ function isAudioSource(src: string): boolean {
 // Formats with one decimal place of seconds (e.g. "1:05.5") so loop points can be typed precisely.
 function formatTimeInput(seconds: number): string {
 	if (!isFinite(seconds) || seconds < 0) return "0:00.0";
-	const m = Math.floor(seconds / 60);
-	const s = (seconds % 60).toFixed(1).padStart(4, "0");
+	// Round before splitting, or 59.96 would come out as "0:60.0".
+	const tenths = Math.round(seconds * 10);
+	const m = Math.floor(tenths / 600);
+	const s = ((tenths % 600) / 10).toFixed(1).padStart(4, "0");
 	return `${m}:${s}`;
 }
 
@@ -257,6 +268,13 @@ function parseLoopsBlock(source: string): LoopsBlock {
 	return block;
 }
 
+/** What a released player hands to the one that replaces it if its embed comes back. */
+interface ResumeState {
+	time: number;
+	loopEnabled: boolean;
+	onceSection: number;
+}
+
 /**
  * Builds a play/seek/loop/speed control bar around an existing <audio> element.
  * Used by both the full-tab file view and the enhanced markdown embed.
@@ -307,16 +325,24 @@ class AudioControls {
 	private pitchNode: AudioWorkletNode | null = null;
 	/** In-memory copy of the file the audio plays from once routed through the pitch shifter. */
 	private blobUrl: string | null = null;
+	/** The element's own `src` attribute from before it was swapped for `blobUrl`. */
+	private originalSrc: string | null = null;
+	private destroyed = false;
+	/** Consecutive sweeps in which this player was not in the page. */
+	private missedSweeps = 0;
+	private speed: number;
+	private speedSlider: HTMLInputElement;
 
 	constructor(
 		container: HTMLElement,
 		audio: HTMLAudioElement,
 		private plugin: AudioLoopPlayerPlugin,
-		readonly storageKey: string
+		public storageKey: string
 	) {
 		this.root = container;
 		this.audio = audio;
-		this.audio.playbackRate = plugin.settings.defaultSpeed;
+		this.speed = plugin.settings.fileSpeed[storageKey] ?? plugin.settings.defaultSpeed;
+		this.applySpeed();
 
 		this.state = AudioControls.loadState(plugin.settings.fileLoops[storageKey]);
 		this.pitchCents = plugin.settings.filePitch[storageKey] ?? 0;
@@ -328,18 +354,15 @@ class AudioControls {
 		this.setCollapsed(plugin.settings.fileCollapsed[storageKey] ?? plugin.settings.collapseByDefault, false);
 		// Route it now rather than on play, so swapping in the local copy can't interrupt playback.
 		if (this.pitchCents !== 0) void this.applyPitch();
-		AudioControls.active = this;
+		// An embed that merely scrolls into view must not take the hotkeys from a playing tune.
+		if (!AudioControls.active?.isBusy()) AudioControls.active = this;
 		AudioControls.instances.add(this);
 	}
 
 	/** Re-reads this file's sections from settings after something else replaced them. */
 	static reloadAll(storageKey: string) {
 		for (const player of AudioControls.instances) {
-			if (!player.isConnected()) {
-				AudioControls.instances.delete(player);
-			} else if (player.storageKey === storageKey) {
-				player.reloadState();
-			}
+			if (player.storageKey === storageKey) player.reloadState();
 		}
 	}
 
@@ -383,6 +406,11 @@ class AudioControls {
 		return this.root.isConnected;
 	}
 
+	/** On screen and playing, or in the gap between two repeats. */
+	private isBusy(): boolean {
+		return this.isConnected() && (!this.audio.paused || this.inGap);
+	}
+
 	/** True when the player is drawn somewhere inside `el`. */
 	isInside(el: Element): boolean {
 		return el.contains(this.root);
@@ -409,12 +437,56 @@ class AudioControls {
 		return { sections, selected, primary };
 	}
 
-	destroy() {
+	/** Called periodically: true once the player has been out of the page for two calls running. */
+	isAbandoned(): boolean {
+		this.missedSweeps = this.isConnected() ? 0 : this.missedSweeps + 1;
+		return this.missedSweeps >= 2;
+	}
+
+	/**
+	 * Removes the player, frees what it holds and puts a plain <audio> element back.
+	 * A fresh element is needed because one routed through Web Audio can't be unrouted.
+	 */
+	release(): { audio: HTMLAudioElement; resume: ResumeState } {
+		const resume: ResumeState = {
+			time: this.audio.currentTime,
+			loopEnabled: this.loopEnabled,
+			onceSection: this.onceSection,
+		};
+		this.destroyed = true;
 		AudioControls.instances.delete(this);
+		if (AudioControls.active === this) AudioControls.active = null;
 		this.stopTicking();
 		this.clearGapState();
 		this.audio.pause();
-		if (this.blobUrl) URL.revokeObjectURL(this.blobUrl);
+
+		const fresh = this.audio.cloneNode(true) as HTMLAudioElement;
+		if (this.blobUrl) {
+			if (this.originalSrc === null) fresh.removeAttribute("src");
+			else fresh.setAttribute("src", this.originalSrc);
+			URL.revokeObjectURL(this.blobUrl);
+			this.blobUrl = null;
+		}
+		delete fresh.dataset.alpEnhanced;
+		fresh.removeClass("alp-hidden");
+		fresh.controls = true;
+		this.audio.replaceWith(fresh);
+		this.root.remove();
+		this.plugin.pitch.detach(this.audio);
+		return { audio: fresh, resume };
+	}
+
+	/** Picks up where a released player for the same embed left off, without playing. */
+	resumeFrom(resume: ResumeState) {
+		if (this.audio.readyState < HTMLMediaElement.HAVE_METADATA) {
+			this.audio.addEventListener("loadedmetadata", () => this.resumeFrom(resume), { once: true });
+			return;
+		}
+		if (!this.audio.paused) return;
+		this.seekTo(this.clampToDuration(resume.time));
+		this.loopEnabled = resume.loopEnabled;
+		this.onceSection = resume.onceSection < this.state.sections.length ? resume.onceSection : -1;
+		this.syncLoopUi();
 	}
 
 	// ---------------------------------------------------------------- UI construction
@@ -445,7 +517,7 @@ class AudioControls {
 			}
 			if (suspended.length === 0) return;
 			const restore = () => suspended.forEach((el) => (el.draggable = true));
-			window.addEventListener("mouseup", restore, { once: true });
+			root.win.addEventListener("mouseup", restore, { once: true });
 		});
 
 		// --- Transport row: play/pause, seek bar, time ---
@@ -519,12 +591,12 @@ class AudioControls {
 		const speedRow = root.createDiv({ cls: "alp-row alp-speed-row" });
 		speedRow.createSpan({ cls: "alp-speed-icon", text: "Speed" });
 		const speedWrap = speedRow.createDiv({ cls: "alp-slider-wrap alp-speed-wrap" });
-		const speedSlider = speedWrap.createEl("input", { cls: "alp-speed-slider" });
+		const speedSlider = (this.speedSlider = speedWrap.createEl("input", { cls: "alp-speed-slider" }));
 		speedSlider.type = "range";
 		speedSlider.min = "0";
 		speedSlider.max = String(SPEED_STEPS.length - 1);
 		speedSlider.step = "1";
-		const startIndex = speedIndexFor(settings.defaultSpeed);
+		const startIndex = speedIndexFor(this.speed);
 		speedSlider.value = String(startIndex);
 
 		// Tick marks under the slider, one per step; the round numbers get a label
@@ -537,10 +609,7 @@ class AudioControls {
 			if (labelled.includes(speed)) {
 				tick.addClass("is-major");
 				const label = tick.createSpan({ cls: "alp-tick-label", text: `${speed}×` });
-				label.addEventListener("click", () => {
-					speedSlider.value = String(i);
-					speedSlider.dispatchEvent(new Event("input"));
-				});
+				label.addEventListener("click", () => this.setSpeed(speed));
 			}
 		});
 
@@ -648,12 +717,7 @@ class AudioControls {
 		sortBtn.addEventListener("click", () => this.sortSectionsByTime());
 
 		// Dragging the slider alone changes speed live — no click-into-field needed.
-		speedSlider.addEventListener("input", () => {
-			const idx = parseInt(speedSlider.value, 10);
-			const speed = SPEED_STEPS[idx];
-			this.audio.playbackRate = speed;
-			this.speedLabel.setText(`${speed}×`);
-		});
+		speedSlider.addEventListener("input", () => this.setSpeed(SPEED_STEPS[parseInt(speedSlider.value, 10)]));
 
 		const commitPitchInput = () => {
 			const parsed = parseFloat(this.pitchInput.value);
@@ -750,7 +814,7 @@ class AudioControls {
 					section.start = this.clampToDuration(parsed);
 					if (section.end !== null && section.start >= section.end) section.end = null;
 				}
-				this.commitState();
+				this.commitFieldEdit();
 			});
 			endInput.addEventListener("change", () => {
 				const parsed = parseTimeInput(endInput.value);
@@ -758,14 +822,14 @@ class AudioControls {
 					section.end = this.clampToDuration(parsed);
 					if (section.start !== null && section.end <= section.start) section.start = null;
 				}
-				this.commitState();
+				this.commitFieldEdit();
 			});
 			nameInput.addEventListener("keydown", (e) => {
 				if (e.key === "Enter") nameInput.blur();
 			});
 			nameInput.addEventListener("change", () => {
 				section.name = nameInput.value.trim();
-				this.commitState();
+				this.commitFieldEdit();
 			});
 			upBtn.addEventListener("click", () => this.moveSection(i, -1));
 			downBtn.addEventListener("click", () => this.moveSection(i, 1));
@@ -822,7 +886,49 @@ class AudioControls {
 		this.persist();
 	}
 
-	// ---------------------------------------------------------------- pitch
+	/**
+	 * Saves a value typed into a row, updating the rows in place. Rebuilding them here
+	 * would swallow the click or Tab that ended the edit, as its target would be gone.
+	 */
+	private commitFieldEdit() {
+		const show = (value: number | null) => (value !== null ? formatTimeInput(value) : "");
+		this.sectionList.querySelectorAll(".alp-section").forEach((row, i) => {
+			const section = this.state.sections[i];
+			const [start, end] = Array.from(row.querySelectorAll<HTMLInputElement>(".alp-time-input"));
+			const name = row.querySelector<HTMLInputElement>(".alp-section-name");
+			if (!section || !start || !end || !name) return;
+			start.value = show(section.start);
+			end.value = show(section.end);
+			name.value = section.name;
+		});
+		this.renderSeekMarks();
+		this.syncLoopUi();
+		this.persist();
+	}
+
+	// ---------------------------------------------------------------- speed & pitch
+
+	private applySpeed() {
+		// The default too, as the browser goes back to it whenever the source is reloaded.
+		this.audio.defaultPlaybackRate = this.speed;
+		this.audio.playbackRate = this.speed;
+	}
+
+	setSpeed(speed: number) {
+		this.speed = speed;
+		this.applySpeed();
+		this.speedSlider.value = String(speedIndexFor(speed));
+		this.speedLabel.setText(`${speed}×`);
+		const { fileSpeed, defaultSpeed } = this.plugin.settings;
+		if (speed === defaultSpeed) delete fileSpeed[this.storageKey];
+		else fileSpeed[this.storageKey] = speed;
+		void this.plugin.saveSettings();
+	}
+
+	/** Moves the speed along the slider's steps. */
+	stepSpeed(delta: number) {
+		this.setSpeed(SPEED_STEPS[clamp(speedIndexFor(this.speed) + delta, 0, SPEED_STEPS.length - 1)]);
+	}
 
 	shiftPitch(delta: number) {
 		this.setPitch(this.pitchCents + delta);
@@ -871,6 +977,7 @@ class AudioControls {
 			try {
 				this.pitchNode = await this.plugin.pitch.attach(this.audio, () => this.useLocalCopy());
 			} catch (e) {
+				if (this.destroyed) return;
 				console.error("Music Practice Player: pitch shifting unavailable", e);
 				new Notice("Pitch shifting isn't available for this audio.");
 				this.pitchCents = 0;
@@ -893,6 +1000,8 @@ class AudioControls {
 		const file = this.plugin.app.vault.getAbstractFileByPath(this.storageKey);
 		if (!(file instanceof TFile)) throw new Error(`Not a vault file: ${this.storageKey}`);
 		const data = await this.plugin.app.vault.readBinary(file);
+		if (this.destroyed) throw new Error("Player closed while loading");
+		this.originalSrc = this.audio.getAttribute("src");
 		this.blobUrl = URL.createObjectURL(new Blob([data], { type: AUDIO_MIME[file.extension.toLowerCase()] ?? "" }));
 
 		const { currentTime, paused, playbackRate } = this.audio;
@@ -902,8 +1011,11 @@ class AudioControls {
 		// Loading a new source resets the rate.
 		this.audio.defaultPlaybackRate = playbackRate;
 		this.audio.playbackRate = playbackRate;
-		this.audio.currentTime = currentTime;
-		this.lastTime = currentTime;
+		// At 0 there is nothing to restore, and a start time waiting for the file to load may just have been applied.
+		if (currentTime > 0) {
+			this.audio.currentTime = currentTime;
+			this.lastTime = currentTime;
+		}
 		if (!paused) await this.audio.play();
 	}
 
@@ -1082,6 +1194,14 @@ class AudioControls {
 			this.cancelGap(true);
 		}
 		this.syncLoopUi();
+	}
+
+	/** Moves the playhead by some seconds; moving out of a play-once section ends that mode. */
+	skip(seconds: number) {
+		const time = this.clampToDuration(this.audio.currentTime + seconds);
+		const once = this.state.sections[this.onceSection];
+		if (once && !this.contains(once, time)) this.onceSection = -1;
+		this.seekTo(time);
 	}
 
 	private contains(section: LoopSection, time: number): boolean {
@@ -1264,7 +1384,9 @@ class AudioControls {
 		const section = this.state.sections[this.activeLoop] as CompleteSection;
 
 		const crossedEnd = previous < section.end && current >= section.end;
-		if (crossedEnd || (this.audio.ended && current >= section.end)) {
+		// A section can end a fraction after the file does (a rounded time in a note), so the
+		// file ending counts as reaching the section's end.
+		if (crossedEnd || this.audio.ended) {
 			const next = loops[(loops.indexOf(this.activeLoop) + 1) % loops.length];
 			this.activeLoop = next;
 			this.restartLoop((this.state.sections[next] as CompleteSection).start);
@@ -1276,7 +1398,7 @@ class AudioControls {
 		const section = this.state.sections[this.onceSection];
 		if (!section || !isComplete(section)) return;
 		const crossedEnd = previous < section.end && current >= section.end;
-		if (crossedEnd || (this.audio.ended && current >= section.end)) {
+		if (crossedEnd || this.audio.ended) {
 			this.audio.pause();
 			this.seekTo(section.start);
 		}
@@ -1339,6 +1461,9 @@ export default class AudioLoopPlayerPlugin extends Plugin {
 	private selectedNotes = new Set<string>();
 	/** `select:` lines waiting for their player, keyed by audio file path. */
 	private pendingSelect = new Map<string, PendingSelect>();
+	/** State of released players, keyed by the plain element left in their embed. */
+	private resumeStates = new WeakMap<HTMLAudioElement, ResumeState>();
+	private observers = new Map<Document, MutationObserver>();
 
 	async onload() {
 		await this.loadSettings();
@@ -1352,7 +1477,7 @@ export default class AudioLoopPlayerPlugin extends Plugin {
 		this.registerEvent(this.app.workspace.on("file-open", forgetClosedNotes));
 		this.registerEvent(this.app.workspace.on("layout-change", forgetClosedNotes));
 
-		// Enhance every mp3/m4a/wav <audio> element as it appears anywhere in the app —
+		// Enhance every <audio> element as it appears anywhere in the app —
 		// embedded in Reading View, embedded in Live Preview, or the native audio view
 		// opened in its own tab. These are three separate, only-partly-documented
 		// rendering paths (Live Preview embeds in particular never go through
@@ -1361,21 +1486,77 @@ export default class AudioLoopPlayerPlugin extends Plugin {
 		// mp3/m4a/wav are already claimed by Obsidian's built-in audio view, and
 		// re-registering them throws and prevents the plugin from loading at all.
 		this.app.workspace.onLayoutReady(() => {
-			this.enhanceAudioIn(activeDocument.body);
-
-			const observer = new MutationObserver((mutations) => {
-				if (!this.settings.enhanceEmbeds) return;
-				for (const mutation of mutations) {
-					mutation.addedNodes.forEach((node) => {
-						if (!node.instanceOf(HTMLElement)) return;
-						this.enhanceAudioIn(node);
-					});
-				}
-			});
-			observer.observe(activeDocument.body, { childList: true, subtree: true });
-			this.register(() => observer.disconnect());
+			// Notes can also be open in pop-out windows, each with a document of its own.
+			this.watchDocument(activeDocument);
+			this.app.workspace.iterateAllLeaves((leaf) => this.watchDocument(leaf.view.containerEl.ownerDocument));
+			this.registerEvent(this.app.workspace.on("window-open", (_, win) => this.watchDocument(win.document)));
+			this.registerEvent(
+				this.app.workspace.on("window-close", (_, win) => {
+					this.observers.get(win.document)?.disconnect();
+					this.observers.delete(win.document);
+				})
+			);
 		});
-		this.register(() => this.pitch.close());
+
+		this.registerEvent(this.app.vault.on("rename", (file, oldPath) => this.moveSavedState(oldPath, file.path)));
+
+		// A closed note's players are let go after a while rather than at once, because
+		// Obsidian takes embeds out of the page and puts them back as a note is scrolled.
+		this.registerInterval(
+			window.setInterval(() => {
+				for (const player of Array.from(AudioControls.instances)) {
+					if (!player.isAbandoned()) continue;
+					const { audio, resume } = player.release();
+					this.resumeStates.set(audio, resume);
+				}
+			}, SWEEP_MS)
+		);
+
+		// Hand back Obsidian's own players, so nothing dead is left behind when the plugin
+		// is turned off and an updated version can take them over afresh.
+		this.register(() => {
+			this.observers.forEach((observer) => observer.disconnect());
+			this.observers.clear();
+			for (const player of Array.from(AudioControls.instances)) player.release();
+			this.pitch.close();
+		});
+	}
+
+	/** Enhances the audio in a window's document, now and as more appears. */
+	private watchDocument(doc: Document) {
+		if (this.observers.has(doc)) return;
+		const observer = new MutationObserver((mutations) => {
+			if (!this.settings.enhanceEmbeds) return;
+			for (const mutation of mutations) {
+				mutation.addedNodes.forEach((node) => {
+					if (node.instanceOf(HTMLElement)) this.enhanceAudioIn(node);
+				});
+			}
+		});
+		observer.observe(doc.body, { childList: true, subtree: true });
+		this.observers.set(doc, observer);
+		this.enhanceAudioIn(doc.body);
+	}
+
+	/** Keeps saved sections, pitch, speed and so on with a file (or a folder's files) when it is renamed or moved. */
+	private moveSavedState(oldPath: string, newPath: string) {
+		const moved = (path: string): string | null => {
+			if (path === oldPath) return newPath;
+			return path.startsWith(`${oldPath}/`) ? newPath + path.slice(oldPath.length) : null;
+		};
+		let changed = false;
+		const { fileLoops, filePitch, fileSpeed, fileCollapsed } = this.settings;
+		for (const store of [fileLoops, filePitch, fileSpeed, fileCollapsed] as Record<string, unknown>[]) {
+			for (const path of Object.keys(store)) {
+				const target = moved(path);
+				if (target === null) continue;
+				store[target] = store[path];
+				delete store[path];
+				changed = true;
+			}
+		}
+		for (const player of AudioControls.instances) player.storageKey = moved(player.storageKey) ?? player.storageKey;
+		if (changed) void this.saveSettings();
 	}
 
 	/** Commands act on the most recently used player, so they can be bound to hotkeys. */
@@ -1398,6 +1579,11 @@ export default class AudioLoopPlayerPlugin extends Plugin {
 		withActivePlayer("toggle-loop", "Toggle loop", (p) => p.toggleLoop());
 		withActivePlayer("jump-loop-start", "Jump to loop start (A)", (p) => p.jumpToStart());
 		withActivePlayer("jump-loop-end", "Jump to loop end (B)", (p) => p.jumpToEnd());
+		withActivePlayer("skip-back", `Skip back ${SKIP_SECONDS} seconds`, (p) => p.skip(-SKIP_SECONDS));
+		withActivePlayer("skip-forward", `Skip forward ${SKIP_SECONDS} seconds`, (p) => p.skip(SKIP_SECONDS));
+		withActivePlayer("speed-down", "Slow down one step", (p) => p.stepSpeed(-1));
+		withActivePlayer("speed-up", "Speed up one step", (p) => p.stepSpeed(1));
+		withActivePlayer("speed-reset", "Reset speed to 1×", (p) => p.setSpeed(1));
 		withActivePlayer("add-section", "Add loop section", (p) => p.addSection());
 		withActivePlayer("sort-sections", "Sort loop sections by time", (p) => p.sortSectionsByTime());
 		withActivePlayer("next-section", "Select next section", (p) => p.selectRelative(1));
@@ -1430,6 +1616,11 @@ export default class AudioLoopPlayerPlugin extends Plugin {
 			audio.insertAdjacentElement("afterend", wrapper);
 			const player = new AudioControls(wrapper, audio, this, this.storageKeyFor(src));
 			this.flushPendingSelect(player.storageKey);
+			const resume = this.resumeStates.get(audio);
+			if (resume) {
+				player.resumeFrom(resume);
+				return;
+			}
 			const spec = this.embedSpecFor(audio, player.storageKey);
 			if (spec) player.applyEmbedSpec(spec);
 		});
@@ -1619,10 +1810,6 @@ export default class AudioLoopPlayerPlugin extends Plugin {
 	}
 
 	/**
-	 * Maps an <audio> src (an app:// resource URL) back to the vault path of the file,
-	 * so saved sections follow the file wherever it is embedded or opened.
-	 */
-	/**
 	 * The time in this audio element's embed alias, if any. Read from the embed's `alt`
 	 * attribute, or failing that from the note's own link metadata, matched by order
 	 * among the embeds of the same file.
@@ -1661,6 +1848,10 @@ export default class AudioLoopPlayerPlugin extends Plugin {
 		return this.app.workspace.getActiveFile();
 	}
 
+	/**
+	 * Maps an <audio> src (an app:// resource URL) back to the vault path of the file,
+	 * so saved sections follow the file wherever it is embedded or opened.
+	 */
 	private storageKeyFor(src: string): string {
 		const clean = src.split("?")[0];
 		for (const file of this.app.vault.getFiles()) {
@@ -1678,6 +1869,7 @@ export default class AudioLoopPlayerPlugin extends Plugin {
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, (await this.loadData()) as Partial<AudioLoopPlayerSettings> | null);
 		if (!this.settings.fileLoops) this.settings.fileLoops = {};
 		if (!this.settings.filePitch) this.settings.filePitch = {};
+		if (!this.settings.fileSpeed) this.settings.fileSpeed = {};
 		if (!this.settings.fileCollapsed) this.settings.fileCollapsed = {};
 	}
 
@@ -1700,7 +1892,7 @@ class AudioLoopPlayerSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName("Default playback speed")
-			.setDesc("Applied to newly opened audio files and embeds.")
+			.setDesc("For files whose speed you haven't changed. A speed set in the player is remembered for that file.")
 			.addDropdown((drop) => {
 				for (const speed of SPEED_STEPS) drop.addOption(String(speed), `${speed}×`);
 				drop.setValue(String(this.plugin.settings.defaultSpeed));
@@ -1713,7 +1905,7 @@ class AudioLoopPlayerSettingTab extends PluginSettingTab {
 		new Setting(containerEl)
 			.setName("Enhance audio playback")
 			.setDesc(
-				"Add play/loop/speed controls to mp3, m4a and wav files, both embedded inline in notes (e.g. ![[recording.mp3]]) and opened in their own tab."
+				"Add play/loop/speed controls to mp3, m4a, wav, flac and ogg files, both embedded inline in notes (e.g. ![[recording.mp3]]) and opened in their own tab."
 			)
 			.addToggle((toggle) => {
 				toggle.setValue(this.plugin.settings.enhanceEmbeds);

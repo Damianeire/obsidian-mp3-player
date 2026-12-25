@@ -203,12 +203,16 @@ class PitchShifter extends AudioWorkletProcessor {
 		this.silent = 0;
 		/** 0 = passing the input straight through, 1 = fully shifted. */
 		this.mix = 0;
+		this.stopped = false;
 		this.port.onmessage = (e) => {
+			if (e.data.stop) { this.stopped = true; return; }
 			this.ratio = Math.pow(2, e.data.cents / 1200);
 		};
 	}
 
 	process(inputs, outputs) {
+		// Returning true keeps a processor running for good, even with nothing connected.
+		if (this.stopped) return false;
 		const input = inputs[0];
 		const output = outputs[0];
 		if (!input || input.length === 0) {
@@ -287,6 +291,20 @@ export class PitchEngine {
 			node.catch(() => this.nodes.delete(audio));
 		}
 		return node;
+	}
+
+	/** Stops and lets go of the shifter for an element that is being discarded. */
+	detach(audio: HTMLMediaElement) {
+		const pending = this.nodes.get(audio);
+		if (!pending) return;
+		this.nodes.delete(audio);
+		pending.then(
+			(node) => {
+				node.port.postMessage({ stop: true });
+				node.disconnect();
+			},
+			() => {}
+		);
 	}
 
 	/** Audio contexts start suspended until a user gesture; call this from one (e.g. play). */
