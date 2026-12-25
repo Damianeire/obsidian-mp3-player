@@ -32,6 +32,9 @@ const SELECT_RETRY_MS = 200;
 const MIN_PAUSE_SECONDS = 0.1;
 const MAX_PAUSE_SECONDS = 5;
 
+/** Below this width (in px) the player uses its narrow layout. */
+const NARROW_WIDTH = 400;
+
 /** How far the skip back / forward commands move the playhead. */
 const SKIP_SECONDS = 5;
 
@@ -343,12 +346,13 @@ class AudioControls {
 	private playBtn: HTMLButtonElement;
 	private collapseBtn: HTMLButtonElement;
 	private loopToggleBtn: HTMLButtonElement;
+	private loopToggleLabel: HTMLElement;
+	private resizeObserver: ResizeObserver;
 	private sectionList: HTMLElement;
 	private speedLabel: HTMLElement;
 	/** Pitch shift in cents; 0 leaves the audio untouched. */
 	private pitchCents: number;
 	private pitchInput: HTMLInputElement;
-	private pitchLabel: HTMLElement;
 	private pitchResetBtn: HTMLButtonElement;
 	private pitchNode: AudioWorkletNode | null = null;
 	/** In-memory copy of the file the audio plays from once routed through the pitch shifter. */
@@ -482,6 +486,7 @@ class AudioControls {
 			onceSection: this.onceSection,
 		};
 		this.destroyed = true;
+		this.resizeObserver.disconnect();
 		AudioControls.instances.delete(this);
 		if (AudioControls.active === this) AudioControls.active = null;
 		this.stopTicking();
@@ -555,6 +560,9 @@ class AudioControls {
 			attr: { "aria-label": "Play" },
 		});
 		setIcon(this.playBtn, "play");
+		this.loopToggleBtn = transport.createEl("button", { cls: "alp-btn alp-icon-btn alp-loop-toggle" });
+		setIcon(this.loopToggleBtn.createSpan({ cls: "alp-loop-icon" }), "repeat");
+		this.loopToggleLabel = this.loopToggleBtn.createSpan();
 		const seekWrap = transport.createDiv({ cls: "alp-slider-wrap alp-seek-wrap" });
 		this.seekMarks = seekWrap.createDiv({ cls: "alp-seek-marks" });
 		this.seek = seekWrap.createEl("input", { cls: "alp-seek" });
@@ -567,7 +575,7 @@ class AudioControls {
 		this.collapseBtn = transport.createEl("button", { cls: "alp-btn alp-icon-btn alp-collapse-btn" });
 		this.collapseBtn.addEventListener("click", () => this.setCollapsed(!this.isCollapsed(), true));
 
-		// --- Loop row: mark A/B on the selected section, jump to either end, toggle looping ---
+		// --- Loop row: mark A/B on the selected section, jump to either end ---
 		const loopRow = root.createDiv({ cls: "alp-row alp-loop-row" });
 		const setStartBtn = loopRow.createEl("button", {
 			cls: "alp-btn",
@@ -581,10 +589,6 @@ class AudioControls {
 		});
 		const jumpStartBtn = this.iconButton(loopRow, "skip-back", "Jump to loop start (A)");
 		const jumpEndBtn = this.iconButton(loopRow, "skip-forward", "Jump to loop end (B)");
-		this.loopToggleBtn = loopRow.createEl("button", {
-			cls: "alp-btn alp-loop-toggle",
-			text: "Loop off",
-		});
 
 		// --- Pause row: optional silent gap between repeats ---
 		const pauseRow = root.createDiv({ cls: "alp-row alp-pause-row" });
@@ -650,27 +654,29 @@ class AudioControls {
 		const pitchRow = root.createDiv({ cls: "alp-row alp-pitch-row" });
 		pitchRow.createSpan({ cls: "alp-speed-icon", text: "Pitch" });
 		const pitchButton = (text: string, title: string, delta: number) => {
-			const btn = pitchRow.createEl("button", { cls: "alp-btn alp-pitch-btn", text, attr: { title } });
+			const btn = pitchRow.createEl("button", {
+				cls: "alp-btn alp-pitch-btn",
+				text,
+				attr: { title, "aria-label": title },
+			});
+			btn.toggleClass("is-fine", Math.abs(delta) === PITCH_FINE_STEP);
 			btn.addEventListener("click", () => this.shiftPitch(delta));
 		};
-		pitchButton("\u2212½ tone", "Lower the pitch by a half tone", -CENTS_PER_HALF_TONE);
+		pitchButton("\u2212½", "Lower the pitch by a half tone", -CENTS_PER_HALF_TONE);
 		pitchButton(`\u2212${PITCH_FINE_STEP}¢`, `Lower the pitch by ${PITCH_FINE_STEP} cents`, -PITCH_FINE_STEP);
+		// Reads as e.g. "+½ tone", and turns into a plain number of cents while being edited.
 		this.pitchInput = pitchRow.createEl("input", {
-			cls: "alp-number-input alp-pitch-input",
+			cls: "alp-pitch-input",
 			attr: {
-				type: "number",
-				min: String(MIN_PITCH_CENTS),
-				max: String(MAX_PITCH_CENTS),
-				step: "1",
-				title: "Pitch shift in cents (100 = a semitone, 200 = a tone)",
+				type: "text",
+				spellcheck: "false",
+				"aria-label": "Pitch shift in cents",
+				title: "Click to type a pitch shift in cents (100 = a half tone, 200 = a tone)",
 			},
 		});
-		pitchRow.createSpan({ cls: "alp-unit", text: "¢" });
 		pitchButton(`+${PITCH_FINE_STEP}¢`, `Raise the pitch by ${PITCH_FINE_STEP} cents`, PITCH_FINE_STEP);
-		pitchButton("+½ tone", "Raise the pitch by a half tone", CENTS_PER_HALF_TONE);
-		const pitchStatus = pitchRow.createSpan({ cls: "alp-pitch-status" });
-		this.pitchLabel = pitchStatus.createSpan({ cls: "alp-pitch-label" });
-		this.pitchResetBtn = this.iconButton(pitchStatus, "rotate-ccw", "Reset pitch");
+		pitchButton("+½", "Raise the pitch by a half tone", CENTS_PER_HALF_TONE);
+		this.pitchResetBtn = this.iconButton(pitchRow, "rotate-ccw", "Reset pitch");
 
 		// --- Wire events ---
 		this.playBtn.addEventListener("click", () => this.togglePlay());
@@ -749,15 +755,27 @@ class AudioControls {
 		// Dragging the slider alone changes speed live — no click-into-field needed.
 		speedSlider.addEventListener("input", () => this.setSpeed(SPEED_STEPS[parseInt(speedSlider.value, 10)]));
 
-		const commitPitchInput = () => {
-			const parsed = parseFloat(this.pitchInput.value);
-			this.setPitch(isNaN(parsed) ? this.pitchCents : parsed);
-		};
-		this.pitchInput.addEventListener("change", commitPitchInput);
+		this.pitchInput.addEventListener("focus", () => {
+			this.pitchInput.value = String(this.pitchCents);
+			this.pitchInput.select();
+		});
+		this.pitchInput.addEventListener("blur", () => {
+			const cents = parseFloat(this.pitchInput.value.trim().replace("\u2212", "-"));
+			if (isNaN(cents) || Math.round(cents) === this.pitchCents) this.syncPitchUi();
+			else this.setPitch(cents);
+		});
 		this.pitchInput.addEventListener("keydown", (e) => {
-			if (e.key === "Enter") this.pitchInput.blur();
+			if (e.key === "Escape") this.pitchInput.value = String(this.pitchCents);
+			if (e.key === "Enter" || e.key === "Escape") this.pitchInput.blur();
 		});
 		this.pitchResetBtn.addEventListener("click", () => this.setPitch(0));
+
+		// The player's own width decides the layout, as a pane can be narrow in a wide window.
+		this.resizeObserver = new ResizeObserver(() => {
+			const width = root.clientWidth;
+			if (width > 0) root.toggleClass("is-narrow", width < NARROW_WIDTH);
+		});
+		this.resizeObserver.observe(root);
 	}
 
 	private iconButton(parent: HTMLElement, icon: string, label: string): HTMLButtonElement {
@@ -804,19 +822,21 @@ class AudioControls {
 				text: String(i + 1),
 				attr: { title: "Click: select and jump to its start. Shift+click: add to / remove from the loop." },
 			});
-			const startInput = this.timeInput(row, section.start);
-			row.createSpan({ cls: "alp-section-dash", text: "–" });
-			const endInput = this.timeInput(row, section.end);
+			const times = row.createDiv({ cls: "alp-section-times" });
+			const startInput = this.timeInput(times, section.start);
+			times.createSpan({ cls: "alp-section-dash", text: "–" });
+			const endInput = this.timeInput(times, section.end);
 			const nameInput = row.createEl("input", {
 				cls: "alp-section-name",
 				attr: { type: "text", spellcheck: "false", placeholder: `Section ${i + 1}` },
 			});
 			nameInput.value = section.name;
-			const upBtn = this.iconButton(row, "chevron-up", "Move up (plays earlier in the loop)");
-			const downBtn = this.iconButton(row, "chevron-down", "Move down (plays later in the loop)");
+			const buttons = row.createDiv({ cls: "alp-section-btns" });
+			const upBtn = this.iconButton(buttons, "chevron-up", "Move up (plays earlier in the loop)");
+			const downBtn = this.iconButton(buttons, "chevron-down", "Move down (plays later in the loop)");
 			upBtn.disabled = i === 0;
 			downBtn.disabled = i === sections.length - 1;
-			const deleteBtn = this.iconButton(row, "x", "Delete section");
+			const deleteBtn = this.iconButton(buttons, "x", "Delete section");
 
 			// Focusing any field in a row makes it the selected section, without
 			// re-rendering (which would steal focus) and without moving the playhead.
@@ -993,9 +1013,8 @@ class AudioControls {
 	}
 
 	private syncPitchUi() {
-		this.pitchInput.value = String(this.pitchCents);
-		this.pitchLabel.setText(formatPitch(this.pitchCents));
-		this.pitchLabel.toggleClass("is-shifted", this.pitchCents !== 0);
+		this.pitchInput.value = formatPitch(this.pitchCents);
+		this.pitchInput.toggleClass("is-shifted", this.pitchCents !== 0);
 		this.pitchResetBtn.disabled = this.pitchCents === 0;
 	}
 
@@ -1366,12 +1385,14 @@ class AudioControls {
 			this.cancelGap(true);
 		}
 		this.loopToggleBtn.disabled = !ready;
-		const label = loops.length > 1 ? ` ${loops.map((i) => i + 1).join("+")}` : "";
-		this.loopToggleBtn.setText((this.loopEnabled ? "Loop on" : "Loop off") + label);
-		this.loopToggleBtn.setAttr(
-			"title",
-			loops.length > 1 ? `Loop sections ${loops.map((i) => i + 1).join(", ")} in turn` : "Loop the selected section"
-		);
+		// Name the sections when several loop in turn, or just count them if the list is long.
+		const numbers = loops.map((i) => i + 1);
+		this.loopToggleLabel.setText(numbers.length < 2 ? "" : numbers.length > 3 ? `×${numbers.length}` : numbers.join("+"));
+		const what = numbers.length > 1 ? `sections ${numbers.join(", ")} in turn` : "the selected section";
+		const title = this.loopEnabled ? `Looping ${what}` : `Loop ${what}`;
+		this.loopToggleBtn.setAttr("title", title);
+		this.loopToggleBtn.setAttr("aria-label", title);
+		this.loopToggleBtn.setAttr("aria-pressed", String(this.loopEnabled));
 		this.loopToggleBtn.toggleClass("is-active", this.loopEnabled);
 	}
 

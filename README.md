@@ -15,8 +15,8 @@ own tab. Supports mp3, m4a, wav, flac and ogg.
 - **⏮ / ⏭** — jump to the start (A) or end (B) of the selected section.
   Jumping to B does not immediately loop; the loop only restarts when playback
   crosses B from inside the section, so you can listen to what follows.
-- **Loop on/off** — repeat the selected section. Turning it on moves the
-  playhead into the section if it is outside.
+- **Loop on/off** — repeat the selected section. The button sits beside
+  Play. Turning it on moves the playhead into the section if it is outside.
 - **Pause between loops** — tick the box and choose 0.1–5 seconds of silence
   before each repeat. The play button pulses during the gap; pressing it
   cancels the loop and leaves playback paused.
@@ -27,23 +27,25 @@ own tab. Supports mp3, m4a, wav, flac and ogg.
   still there the next time you open it.
 - **Looping several sections** — shift+click (or cmd/ctrl+click) section
   numbers to add them to the loop. The loop button shows which ones are in it
-  (e.g. "Loop on 1+3") and playback runs through them **in list order**, top
+  (e.g. "1+3") and playback runs through them **in list order**, top
   to bottom, with the pause between loops applied at every boundary. Set A /
   Set B and the jump buttons act on the last section you clicked (its number
   is ringed).
-- **Reordering** — the ↑ / ↓ buttons on each row move it up or down the list,
+- **Reordering** — the ↑ / ↓ buttons on a row (shown on the selected row, or when you
+  point at one) move it up or down the list,
   which is also the loop order. The ⇅ button in the Sections header sorts the
   list by start time, handy when sections were marked out of order.
 - **Speed** — drag to change playback rate from 0.5× to 1.5× (pitch preserved).
   Tick marks show every step; click a label (0.5×, 0.75×, 1×, 1.5×) to jump to it.
   The speed is remembered per audio file.
-- **Pitch** — shift the pitch without changing speed: ±½ tone buttons for a
-  key change, ±5¢ buttons for fine tuning to a recording that is slightly off
-  concert pitch, or type any number of cents (100¢ = a semitone, up to ±1200¢).
+- **Pitch** — shift the pitch without changing speed: ±½ buttons (a half tone)
+  for a key change, ±5¢ buttons for fine tuning to a recording that is slightly off
+  concert pitch, or click the readout between them and type any number of cents
+  (100¢ = a semitone, up to ±1200¢).
   The pitch is remembered per audio file; the ↺ button resets it to 0. On
   desktop the file is read into memory the first time its pitch is changed.
 - **Collapse (chevron, top right)** — shrink the player to a mini-player with
-  just play/pause, the seek bar and the time; click again to show every
+  just play/pause, loop, the seek bar and the time; click again to show every
   control. Remembered per audio file. Section marks and looping keep working
   while collapsed.
 
