@@ -1071,11 +1071,14 @@ class AudioControls {
 			await this.loadSource(blobUrl);
 		} catch (e) {
 			// Put the original source back so normal playback still works, then let
-			// applyPitch() show its notice and reset the pitch.
-			URL.revokeObjectURL(blobUrl);
-			this.blobUrl = null;
-			this.audio.src = src;
-			this.audio.currentTime = currentTime;
+			// applyPitch() show its notice and reset the pitch. A player released
+			// meanwhile has already been cleaned up, so its old element is left alone.
+			if (!this.destroyed) {
+				URL.revokeObjectURL(blobUrl);
+				this.blobUrl = null;
+				this.audio.src = src;
+				this.audio.currentTime = currentTime;
+			}
 			throw e;
 		}
 		// Loading a new source resets the rate.
