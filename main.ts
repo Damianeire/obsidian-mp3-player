@@ -1,5 +1,6 @@
 import {
 	App,
+	FileView,
 	MarkdownPostProcessorContext,
 	MarkdownView,
 	normalizePath,
@@ -132,6 +133,10 @@ function localDate(): string {
 	const now = new Date();
 	const pad = (n: number) => String(n).padStart(2, "0");
 	return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+function viewMode(view: FileView): string {
+	return view instanceof MarkdownView ? view.getMode() : "";
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -299,6 +304,14 @@ function parseLoopsBlock(source: string): LoopsBlock {
 	return block;
 }
 
+/** The pane a player was playing in, and what that pane was showing at the time. */
+interface Host {
+	view: FileView;
+	file: TFile;
+	/** Reading view or editing, for a note; empty for any other kind of view. */
+	mode: string;
+}
+
 /** What a released player hands to the one that replaces it if its embed comes back. */
 interface ResumeState {
 	time: number;
@@ -361,6 +374,10 @@ class AudioControls {
 	/** The element's own `src` attribute from before it was swapped for `blobUrl`. */
 	private originalSrc: string | null = null;
 	private destroyed = false;
+	/** Where this player was last started, to tell scrolling out of sight from the note closing. */
+	private host: Host | null = null;
+	/** Set once playback has been restarted after leaving the page, so a later pause sticks. */
+	private resumedOffscreen = false;
 	/** Consecutive sweeps in which this player was not in the page. */
 	private missedSweeps = 0;
 	private speed: number;
@@ -439,9 +456,58 @@ class AudioControls {
 		return this.root.isConnected;
 	}
 
-	/** On screen and playing, or in the gap between two repeats. */
+	/** Playing, or in the gap between two repeats. */
 	private isBusy(): boolean {
-		return this.isConnected() && (!this.audio.paused || this.inGap);
+		return this.isAlive() && (!this.audio.paused || this.inGap);
+	}
+
+	/**
+	 * Obsidian takes parts of a long note out of the page as it is scrolled. True while
+	 * the pane this player was started in is still open and showing the same thing.
+	 */
+	private isHostOpen(): boolean {
+		const host = this.host;
+		return (
+			host !== null &&
+			host.view.containerEl.isConnected &&
+			host.view.file === host.file &&
+			viewMode(host.view) === host.mode
+		);
+	}
+
+	/** In the page, or only scrolled out of it while playing. */
+	isAlive(): boolean {
+		if (this.isConnected()) return true;
+		return (!this.audio.paused || this.inGap) && this.isHostOpen();
+	}
+
+	/**
+	 * The browser pauses audio that is removed from the page. Starts it again if that
+	 * was only scrolling; true if it did.
+	 */
+	private keepPlayingOffscreen(): boolean {
+		if (this.destroyed || this.inGap || this.audio.ended || this.audio.isConnected) return false;
+		if (this.resumedOffscreen || !this.isHostOpen()) return false;
+		this.resumedOffscreen = true;
+		this.safePlay();
+		return true;
+	}
+
+	/**
+	 * When Obsidian draws a new embed for a tune that is still playing out of sight, the
+	 * playing audio and its controls take the new element's place.
+	 */
+	takeOver(fresh: HTMLAudioElement) {
+		const playing = !this.audio.paused;
+		fresh.replaceWith(this.audio, this.root);
+		if (playing) this.safePlay();
+	}
+
+	/** A player for this file that is still playing but no longer in the page. */
+	static offscreenIn(storageKey: string, pane: Element): AudioControls | undefined {
+		return Array.from(AudioControls.instances).find(
+			(p) => !p.isConnected() && p.isAlive() && p.storageKey === storageKey && p.host!.view.containerEl.contains(pane)
+		);
 	}
 
 	/** True when the player is drawn somewhere inside `el`. */
@@ -479,7 +545,7 @@ class AudioControls {
 
 	/** Called periodically: true once the player has been out of the page for two calls running. */
 	isAbandoned(): boolean {
-		this.missedSweeps = this.isConnected() ? 0 : this.missedSweeps + 1;
+		this.missedSweeps = this.isAlive() ? 0 : this.missedSweeps + 1;
 		return this.missedSweeps >= 2;
 	}
 
@@ -693,6 +759,10 @@ class AudioControls {
 		// --- Wire events ---
 		this.playBtn.addEventListener("click", () => this.togglePlay());
 		this.audio.addEventListener("play", () => {
+			if (this.root.isConnected) {
+				this.host = this.plugin.hostOf(this.root);
+				this.resumedOffscreen = false;
+			}
 			AudioControls.active = this;
 			this.plugin.pitch.resume();
 			this.clearGapState();
@@ -700,6 +770,7 @@ class AudioControls {
 			this.startTicking();
 		});
 		this.audio.addEventListener("pause", () => {
+			if (this.keepPlayingOffscreen()) return;
 			this.stopTicking();
 			this.plugin.savePractice();
 			// A gap pause is part of looping; keep showing the "playing" state during it.
@@ -717,9 +788,18 @@ class AudioControls {
 		// timeupdate (~4×/s) is the fallback for when requestAnimationFrame is throttled
 		// (hidden window); the rAF tick does the precise work while visible.
 		this.audio.addEventListener("timeupdate", () => {
+			if (this.root.isConnected) {
+				this.resumedOffscreen = false;
+			} else if (!this.audio.paused && !this.isHostOpen()) {
+				// Closed or switched away from while scrolled out of sight.
+				this.audio.pause();
+				return;
+			}
 			this.syncPlayhead();
 			this.checkLoop();
-			if (!this.audio.paused) this.plugin.recordPractice(this.root);
+			if (!this.audio.paused && this.host?.view instanceof MarkdownView) {
+				this.plugin.recordPractice(this.host.file.path);
+			}
 		});
 
 		this.seek.addEventListener("input", () => {
@@ -1466,11 +1546,12 @@ class AudioControls {
 		const previous = this.lastTime;
 		this.lastTime = current;
 
-		if (!this.loopEnabled && this.onceSection >= 0 && this.root.isConnected) {
+		if (!this.loopEnabled && this.onceSection >= 0 && this.isAlive()) {
 			this.checkOnce(previous, current);
 			return;
 		}
-		if (!this.loopEnabled || this.inGap || !this.root.isConnected) return;
+		// An ended file counts as paused, so ask about the pane rather than isAlive().
+		if (!this.loopEnabled || this.inGap || !(this.root.isConnected || this.isHostOpen())) return;
 		if (this.audio.paused && !this.audio.ended) return;
 		const loops = this.loopSections();
 		if (loops.length === 0) return;
@@ -1516,7 +1597,13 @@ class AudioControls {
 			this.setPlayUi(true);
 			this.gapTimer = window.setTimeout(() => {
 				this.gapTimer = null;
-				if (this.inGap && this.root.isConnected) this.safePlay();
+				if (!this.inGap) return;
+				if (this.root.isConnected || this.isHostOpen()) {
+					this.safePlay();
+				} else {
+					this.clearGapState();
+					this.setPlayUi(false);
+				}
 			}, pauseSeconds * 1000);
 		} else {
 			this.audio.currentTime = start;
@@ -1670,12 +1757,10 @@ export default class AudioLoopPlayerPlugin extends Plugin {
 
 	/**
 	 * Called several times a second while a player plays; adds the time since the last
-	 * call to the note the player is in. Audio opened in its own tab has no note to log to.
+	 * call to the note the player was started in. Audio opened in its own tab has no note to log to.
 	 */
-	recordPractice(el: HTMLElement) {
+	recordPractice(path: string) {
 		if (!this.settings.logPractice) return;
-		const path = this.openNoteContaining(el)?.path;
-		if (!path) return;
 		const now = Date.now();
 		const sinceHeard = now - (this.practiceHeard.get(path) ?? now);
 		this.practiceHeard.set(path, now);
@@ -1741,7 +1826,7 @@ export default class AudioLoopPlayerPlugin extends Plugin {
 				name,
 				checkCallback: (checking) => {
 					const player = AudioControls.active;
-					if (!player || !player.isConnected()) return false;
+					if (!player || !player.isAlive()) return false;
 					if (!checking) run(player);
 					return true;
 				},
@@ -1782,13 +1867,20 @@ export default class AudioLoopPlayerPlugin extends Plugin {
 			const src = audio.currentSrc || audio.getAttribute("src") || "";
 			if (!isAudioSource(src)) return;
 
+			const storageKey = this.storageKeyFor(src);
+			const offscreen = this.offscreenPlayerFor(audio, storageKey);
+			if (offscreen) {
+				offscreen.takeOver(audio);
+				return;
+			}
+
 			audio.dataset.alpEnhanced = "true";
 			audio.controls = false;
 			audio.addClass("alp-hidden");
 
 			const wrapper = createDiv({ cls: "alp-embed" });
 			audio.insertAdjacentElement("afterend", wrapper);
-			const player = new AudioControls(wrapper, audio, this, this.storageKeyFor(src));
+			const player = new AudioControls(wrapper, audio, this, storageKey);
 			this.flushPendingSelect(player.storageKey);
 			const resume = this.resumeStates.get(audio);
 			if (resume) {
@@ -1797,6 +1889,36 @@ export default class AudioLoopPlayerPlugin extends Plugin {
 			}
 			const spec = this.embedSpecFor(audio, player.storageKey);
 			if (spec) player.applyEmbedSpec(spec);
+		});
+	}
+
+	/**
+	 * The still-playing player a newly drawn embed should show. Only when the note embeds
+	 * the file once, as otherwise the new element may be a different embed of it.
+	 */
+	private offscreenPlayerFor(audio: HTMLAudioElement, audioPath: string): AudioControls | undefined {
+		const player = AudioControls.offscreenIn(audioPath, audio);
+		if (!player) return undefined;
+		const note = this.noteContaining(audio);
+		return note && this.embedsOf(note, audioPath).length === 1 ? player : undefined;
+	}
+
+	/** The pane an element is in, if it shows a file. */
+	hostOf(el: Element): Host | null {
+		let host: Host | null = null;
+		this.app.workspace.iterateAllLeaves((leaf) => {
+			const view = leaf.view;
+			if (view instanceof FileView && view.file && view.containerEl.contains(el)) {
+				host = { view, file: view.file, mode: viewMode(view) };
+			}
+		});
+		return host;
+	}
+
+	private embedsOf(note: TFile, audioPath: string) {
+		return (this.app.metadataCache.getFileCache(note)?.embeds ?? []).filter((e) => {
+			const target = this.app.metadataCache.getFirstLinkpathDest(e.link.split("#")[0], note.path);
+			return target?.path === audioPath;
 		});
 	}
 
@@ -1998,11 +2120,7 @@ export default class AudioLoopPlayerPlugin extends Plugin {
 		if (!src) return null;
 		const note = this.noteContaining(embed);
 		if (!note) return null;
-		const cache = this.app.metadataCache.getFileCache(note);
-		const mine = (cache?.embeds ?? []).filter((e) => {
-			const target = this.app.metadataCache.getFirstLinkpathDest(e.link.split("#")[0], note.path);
-			return target?.path === audioPath;
-		});
+		const mine = this.embedsOf(note, audioPath);
 		if (mine.length === 0) return null;
 		const container = embed.closest(".workspace-leaf-content") ?? embed.ownerDocument.body;
 		const sameSrc = Array.from(container.querySelectorAll(".internal-embed")).filter(
