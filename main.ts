@@ -62,7 +62,7 @@ interface AudioLoopPlayerSettings {
 	fileLoops: Record<string, FileLoopState>;
 	/** Pitch shift in cents keyed by vault path, for files not left at 0. */
 	filePitch: Record<string, number>;
-	/** Players start as a compact mini-player (play, seek bar, time) unless expanded. */
+	/** Players start as a compact mini-player (file name, play, seek bar, time) unless expanded. */
 	collapseByDefault: boolean;
 	/** Collapsed/expanded choice keyed by vault path, for files the user has toggled. */
 	fileCollapsed: Record<string, boolean>;
@@ -447,6 +447,10 @@ class AudioControls {
 			const restore = () => suspended.forEach((el) => (el.draggable = true));
 			window.addEventListener("mouseup", restore, { once: true });
 		});
+
+		// --- File name ---
+		const fileName = this.storageKey.split("/").pop() || this.storageKey;
+		root.createDiv({ cls: "alp-file-name", text: fileName, attr: { title: fileName } });
 
 		// --- Transport row: play/pause, seek bar, time ---
 		const transport = root.createDiv({ cls: "alp-row alp-transport" });
@@ -1726,7 +1730,7 @@ class AudioLoopPlayerSettingTab extends PluginSettingTab {
 		new Setting(containerEl)
 			.setName("Start players collapsed")
 			.setDesc(
-				"Show new players as a mini-player (play, seek bar, time). Each player's collapse button still opens it, and files you've collapsed or expanded keep that choice."
+				"Show new players as a mini-player (file name, play, seek bar, time). Each player's collapse button still opens it, and files you've collapsed or expanded keep that choice."
 			)
 			.addToggle((toggle) => {
 				toggle.setValue(this.plugin.settings.collapseByDefault);

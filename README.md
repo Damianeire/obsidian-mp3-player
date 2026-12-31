@@ -8,6 +8,8 @@ own tab. Supports mp3, m4a and wav.
 
 ## Controls
 
+- **File name** — shown at the top of the player. A name too long to fit is cut
+  short with "…"; hover over it to see it in full.
 - **Play / seek / time** — standard transport with a draggable seek bar. Each
   saved section is drawn on the bar as a band (accented when it is part of the loop).
 - **Set A / Set B** — mark the start and end of the selected section at the playhead.
@@ -41,8 +43,8 @@ own tab. Supports mp3, m4a and wav.
   concert pitch, or type any number of cents (100¢ = a semitone, up to ±1200¢).
   The pitch is remembered per audio file; the ↺ button resets it to 0. On
   desktop the file is read into memory the first time its pitch is changed.
-- **Collapse (chevron, top right)** — shrink the player to a mini-player with
-  just play/pause, the seek bar and the time; click again to show every
+- **Collapse (chevron, right of the time)** — shrink the player to a mini-player with
+  just the file name, play/pause, the seek bar and the time; click again to show every
   control. Remembered per audio file. Section marks and looping keep working
   while collapsed.
 

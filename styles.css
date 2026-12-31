@@ -72,12 +72,23 @@
 	height: 16px;
 }
 
-/* Collapsed mini-player: only the transport row (play, seek bar, time, expand) */
+/* Name of the audio file, on one line; the tooltip has it in full */
+.alp-file-name {
+	font-size: 0.9em;
+	font-weight: var(--font-semibold);
+	line-height: 1.4;
+	color: var(--text-normal);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* Collapsed mini-player: only the file name and transport row (play, seek bar, time, expand) */
 .alp-controls.is-collapsed {
 	padding: 6px 10px;
 }
 
-.alp-controls.is-collapsed > :not(.alp-transport) {
+.alp-controls.is-collapsed > :not(.alp-file-name, .alp-transport) {
 	display: none;
 }
 
