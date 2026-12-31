@@ -78,7 +78,7 @@ interface AudioLoopPlayerSettings {
 	filePitch: Record<string, number>;
 	/** Playback speed keyed by vault path, for files not at the default speed. */
 	fileSpeed: Record<string, number>;
-	/** Players start as a compact mini-player (play, seek bar, time) unless expanded. */
+	/** Players start as a compact mini-player (file name, play, loop, seek bar, time) unless expanded. */
 	collapseByDefault: boolean;
 	/** Collapsed/expanded choice keyed by vault path, for files the user has toggled. */
 	fileCollapsed: Record<string, boolean>;
@@ -328,6 +328,7 @@ class AudioControls {
 	private rafId: number | null = null;
 
 	private root: HTMLElement;
+	private fileNameEl: HTMLElement;
 	private timeLabel: HTMLElement;
 	private seek: HTMLInputElement;
 	private seekMarks: HTMLElement;
@@ -448,6 +449,13 @@ class AudioControls {
 		return el.contains(this.root);
 	}
 
+	/** Shows the file's name, without its folder. */
+	syncFileName() {
+		const name = this.storageKey.split("/").pop() || this.storageKey;
+		this.fileNameEl.setText(name);
+		this.fileNameEl.setAttr("title", name);
+	}
+
 	/** Every player on screen for one audio file. */
 	static playersFor(storageKey: string): AudioControls[] {
 		return Array.from(AudioControls.instances).filter((p) => p.isConnected() && p.storageKey === storageKey);
@@ -552,6 +560,10 @@ class AudioControls {
 			const restore = () => suspended.forEach((el) => (el.draggable = true));
 			root.win.addEventListener("mouseup", restore, { once: true });
 		});
+
+		// --- File name ---
+		this.fileNameEl = root.createDiv({ cls: "alp-file-name" });
+		this.syncFileName();
 
 		// --- Transport row: play/pause, seek bar, time ---
 		const transport = root.createDiv({ cls: "alp-row alp-transport" });
@@ -1645,7 +1657,12 @@ export default class AudioLoopPlayerPlugin extends Plugin {
 				changed = true;
 			}
 		}
-		for (const player of AudioControls.instances) player.storageKey = moved(player.storageKey) ?? player.storageKey;
+		for (const player of AudioControls.instances) {
+			const target = moved(player.storageKey);
+			if (target === null) continue;
+			player.storageKey = target;
+			player.syncFileName();
+		}
 		if (changed) void this.saveSettings();
 	}
 
@@ -2080,7 +2097,7 @@ class AudioLoopPlayerSettingTab extends PluginSettingTab {
 		new Setting(containerEl)
 			.setName("Start players collapsed")
 			.setDesc(
-				"Show new players as a mini-player (play, seek bar, time). Each player's collapse button still opens it, and files you've collapsed or expanded keep that choice."
+				"Show new players as a mini-player (file name, play, loop, seek bar, time). Each player's collapse button still opens it, and files you've collapsed or expanded keep that choice."
 			)
 			.addToggle((toggle) => {
 				toggle.setValue(this.plugin.settings.collapseByDefault);
