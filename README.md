@@ -4,7 +4,7 @@ Practise music from audio files inside Obsidian. Loop named A–B sections, slow
 a tune down or speed it up without changing its pitch, and shift the pitch
 independently to change key or match a slightly off-tuning recording. Works on
 audio embedded in notes (`![[tune.mp3]]`) and on audio files opened in their
-own tab. Supports mp3, m4a and wav.
+own tab. Supports mp3, m4a, wav, flac and ogg.
 
 ## Controls
 
@@ -17,8 +17,8 @@ own tab. Supports mp3, m4a and wav.
 - **⏮ / ⏭** — jump to the start (A) or end (B) of the selected section.
   Jumping to B does not immediately loop; the loop only restarts when playback
   crosses B from inside the section, so you can listen to what follows.
-- **Loop on/off** — repeat the selected section. Turning it on moves the
-  playhead into the section if it is outside.
+- **Loop on/off** — repeat the selected section. The button sits beside
+  Play. Turning it on moves the playhead into the section if it is outside.
 - **Pause between loops** — tick the box and choose 0.1–5 seconds of silence
   before each repeat. The play button pulses during the gap; pressing it
   cancels the loop and leaves playback paused.
@@ -29,22 +29,25 @@ own tab. Supports mp3, m4a and wav.
   still there the next time you open it.
 - **Looping several sections** — shift+click (or cmd/ctrl+click) section
   numbers to add them to the loop. The loop button shows which ones are in it
-  (e.g. "Loop on 1+3") and playback runs through them **in list order**, top
+  (e.g. "1+3") and playback runs through them **in list order**, top
   to bottom, with the pause between loops applied at every boundary. Set A /
   Set B and the jump buttons act on the last section you clicked (its number
   is ringed).
-- **Reordering** — the ↑ / ↓ buttons on each row move it up or down the list,
+- **Reordering** — the ↑ / ↓ buttons on a row (shown on the selected row, or when you
+  point at one) move it up or down the list,
   which is also the loop order. The ⇅ button in the Sections header sorts the
   list by start time, handy when sections were marked out of order.
 - **Speed** — drag to change playback rate from 0.5× to 1.5× (pitch preserved).
   Tick marks show every step; click a label (0.5×, 0.75×, 1×, 1.5×) to jump to it.
-- **Pitch** — shift the pitch without changing speed: ±½ tone buttons for a
-  key change, ±5¢ buttons for fine tuning to a recording that is slightly off
-  concert pitch, or type any number of cents (100¢ = a semitone, up to ±1200¢).
+  The speed is remembered per audio file.
+- **Pitch** — shift the pitch without changing speed: ±½ buttons (a half tone)
+  for a key change, ±5¢ buttons for fine tuning to a recording that is slightly off
+  concert pitch, or click the readout between them and type any number of cents
+  (100¢ = a semitone, up to ±1200¢).
   The pitch is remembered per audio file; the ↺ button resets it to 0. On
   desktop the file is read into memory the first time its pitch is changed.
 - **Collapse (chevron, right of the time)** — shrink the player to a mini-player with
-  just the file name, play/pause, the seek bar and the time; click again to show every
+  just the file name, play/pause, loop, the seek bar and the time; click again to show every
   control. Remembered per audio file. Section marks and looping keep working
   while collapsed.
 
@@ -75,7 +78,7 @@ The note's sections are loaded when the file has no saved sections, and are
 reloaded whenever the note changes as long as the player's sections haven't
 been edited since the last load. Once you edit sections in the player, the
 note never overwrites them silently: the block says they differ and offers a
-**Use the note's sections** button. The plugin never writes to the note.
+**Use the note's sections** button. The plugin never writes sections to the note.
 
 ### Starting on one section (`select:`)
 
@@ -126,18 +129,39 @@ add another. Any alias that isn't a time, such as a name, is ignored, so existin
 embeds are unaffected. Use either this or a `loops` block's `select:` for one embed,
 not both.
 
+## Practice log
+
+Turn on **Log practice in notes** in the settings and the plugin records your
+practice in the properties of the note the audio is embedded in:
+
+```yaml
+last-practised: 2026-12-25
+practice-minutes: 134
+```
+
+- `practice-minutes` is a running total of time spent playing the audio, including
+  the pauses between loops. Both property names can be changed in the settings,
+  and leaving one empty stops it being recorded.
+- It is written about a minute after you stop playing, never during playback, and
+  in whole minutes. Odd seconds count towards the next minute that day.
+- Audio opened in its own tab isn't logged, as there is no note to log it in.
+
 ## Commands (bind to hotkeys in Settings → Hotkeys)
 
 All commands act on the player you most recently used:
 Play / pause · Set loop start (A) · Set loop end (B) · Toggle loop ·
-Jump to loop start · Jump to loop end · Add loop section · Sort loop sections by time ·
+Jump to loop start · Jump to loop end · Skip back / forward 5 seconds ·
+Slow down / speed up one step · Reset speed · Add loop section · Sort loop sections by time ·
 Select next / previous section · Raise / lower pitch by a half tone ·
 Raise / lower pitch by 5 cents · Reset pitch.
 
 ## Settings
 
-Default playback speed, whether to enhance audio at all, whether players
-start collapsed as mini-players, the default pause between loops, and a button to forget all saved sections.
+Default playback speed (for files whose speed you haven't changed), whether to enhance audio at all, whether players
+start collapsed as mini-players, the default pause between loops, practice logging, and a button to forget all saved sections.
+
+Sections, speed, pitch and the collapsed state stay with an audio file when you
+rename or move it, or its folder, inside Obsidian.
 
 ## Development
 
@@ -149,3 +173,13 @@ npm run build    # type-check and produce main.js
 
 Copy `main.js`, `manifest.json` and `styles.css` into
 `<vault>/.obsidian/plugins/audio-loop-player/` and reload Obsidian.
+
+### Releasing
+
+Run `npm version <new version> --no-git-tag-version`, which also updates
+`manifest.json` and `versions.json`, and merge the change into `main`. GitHub then
+builds the plugin, creates the tag and publishes the release. Merging anything
+without a new version number releases nothing.
+
+If that ever fails, **Actions → Release → Run workflow** on `main`, or pushing a tag
+that matches the version in `manifest.json`, does the same.
