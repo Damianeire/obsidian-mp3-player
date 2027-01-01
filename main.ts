@@ -1652,6 +1652,8 @@ export default class AudioLoopPlayerPlugin extends Plugin {
 	private observers = new Map<Document, MutationObserver>();
 	/** When each note's audio was last heard playing. */
 	private practiceHeard = new Map<string, number>();
+	/** Notes already reported this session as impossible to log practice in. */
+	private practiceFailed = new Set<string>();
 
 	async onload() {
 		await this.loadSettings();
@@ -1812,6 +1814,17 @@ export default class AudioLoopPlayerPlugin extends Plugin {
 					if (typeof total === "number") properties[practiceMinutesProperty] = total + minutes;
 				});
 			} catch (e) {
+				// Put the minutes back so they are written once the note can be. More may have been
+				// recorded, under a later date, while the write was being tried.
+				const pending = pendingPractice[file.path];
+				pendingPractice[file.path] = {
+					seconds: (pending?.seconds ?? 0) + minutes * 60,
+					date: pending && pending.date > date ? pending.date : date,
+				};
+				await this.saveSettings();
+				// Tried again at every sweep, so only say so once.
+				if (this.practiceFailed.has(file.path)) continue;
+				this.practiceFailed.add(file.path);
 				console.error("Music Practice Player: could not log practice", e);
 				new Notice(`Couldn't log ${minutes} min of practice in "${file.basename}". Check the note's properties.`);
 			}
