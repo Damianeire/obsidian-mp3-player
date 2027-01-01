@@ -500,7 +500,24 @@ class AudioControls {
 	takeOver(fresh: HTMLAudioElement) {
 		const playing = !this.audio.paused;
 		fresh.replaceWith(this.audio, this.root);
+		this.backInPage();
 		if (playing) this.safePlay();
+	}
+
+	/**
+	 * Lets playback be restarted again the next time the player leaves the page. Not left to
+	 * the audio's own events, as a note changed twice in quick succession takes the player
+	 * out again before the next one fires.
+	 */
+	private backInPage() {
+		this.resumedOffscreen = false;
+	}
+
+	/** Called when audio that already has a player is put back in the page. */
+	static returned(audio: HTMLAudioElement) {
+		for (const player of AudioControls.instances) {
+			if (player.audio === audio && audio.isConnected) player.backInPage();
+		}
 	}
 
 	/** A player for this file that is still playing but no longer in the page. */
@@ -1862,7 +1879,10 @@ export default class AudioLoopPlayerPlugin extends Plugin {
 
 		const audios = root.instanceOf(HTMLAudioElement) ? [root] : Array.from(root.querySelectorAll("audio"));
 		audios.forEach((audio) => {
-			if (audio.dataset.alpEnhanced) return;
+			if (audio.dataset.alpEnhanced) {
+				AudioControls.returned(audio);
+				return;
+			}
 
 			const src = audio.currentSrc || audio.getAttribute("src") || "";
 			if (!isAudioSource(src)) return;
